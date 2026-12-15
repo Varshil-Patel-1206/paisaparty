@@ -1,0 +1,30 @@
+export const colors = {
+  bg: "#070A07",
+  bgSubtle: "#0C130C",
+  surface: "#121B12",
+  surfaceElevated: "#182318",
+  border: "#263626",
+  borderStrong: "#354B35",
+  text: "#F3F5F0",
+  textMuted: "#93A190",
+  textSecondary: "#C6D0C0",
+  primary: "#357D39",
+  primaryLight: "#529B4B",
+  accent: "#85BB65",
+  cream: "#EEF2E6",
+  creamText: "#111B11",
+  income: "#34D399",
+  incomeBg: "#12261D",
+  expense: "#FB7185",
+  expenseBg: "#31151B",
+  pending: "#85BB65",
+  pendingBg: "#121D12",
+} as const;
+
+export const radius = {
+  sm: 10,
+  md: 14,
+  lg: 20,
+  xl: 24,
+  pill: 9999,
+} as const;

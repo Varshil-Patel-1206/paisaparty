@@ -5,6 +5,7 @@ node_modules
 .env*
 Reference Images
 reference images
+mobile
 tsconfig.tsbuildinfo
 *.log
 coverage

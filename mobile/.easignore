@@ -1,0 +1,20 @@
+# Exclude root Next.js web app & heavy media from mobile EAS upload
+/src
+/public
+/supabase
+/Reference Images
+/reference images
+/.next
+/.vercel
+/.git
+/node_modules
+**/node_modules
+.env*
+!.env.example
+mobile/.expo
+mobile/.env*
+!mobile/.env.example
+mobile/android
+mobile/ios
+*.tsbuildinfo
+*.log
