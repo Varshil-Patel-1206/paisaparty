@@ -114,3 +114,13 @@ npm run lint     # Run ESLint
 npm run build    # Create optimized production build
 npm run start    # Start production server
 ```
+
+
+## To run it on GitHub
+git clone https://github.com/Varshil-Patel-1206/paisaparty.git
+cd paisaparty
+npm install
+npx vercel login
+npx vercel link
+npx vercel env pull .env.local
+npm run dev
