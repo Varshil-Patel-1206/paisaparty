@@ -1,36 +1,50 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PaisaParty
 
-## Getting Started
+Personal cash-flow ledger and group expense-splitting app built with **Next.js 16 (App Router)**, **Supabase (PostgreSQL + Google OAuth + RLS)**, **Tailwind CSS v4**, and optional **Gemini AI + Voice Quick-Entry**.
 
-First, run the development server:
+- **Production URL:** https://paisaparty-gilt.vercel.app
+
+## Features
+
+- **Private Personal Ledger (`/dashboard`, `/transactions`):** Monthly income/expense summaries, category breakdown, date/category/search filters, archive toggles, and direct visual calendar picker.
+- **Shared Parties (`/parties`, `/parties/[id]/*`):** Invite members by `@username`, track shared bills with equal or exact fixed splits, support single or multiple payers, inspect exact paise math per member, simplify Who-Owes-Whom debts, and record idempotent manual settlements.
+- **Exact Integer Paise Accounting:** All calculations run in integer paise (`100 paise = ₹1`) to prevent floating-point drift.
+- **AI & Voice Quick-Entry:** Natural-language parsing via Gemini (with deterministic local fallback parser) and browser speech-to-text, always previewed before saving.
+
+## Fresh Clone & Local Setup
+
+If you re-clone this repository after cleaning up your local machine:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 1. Environment Variables
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Option A — Pull directly from your linked Vercel project (recommended, since secrets stay off GitHub):
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npx vercel login
+npx vercel link
+npx vercel env pull .env.local
+```
 
-## Learn More
+Option B — Copy `.env.example` to `.env.local` and fill in your Supabase & Gemini keys:
 
-To learn more about Next.js, take a look at the following resources:
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `NEXT_PUBLIC_APP_URL` (`http://localhost:3000` locally, `https://paisaparty-gilt.vercel.app` in production)
+- `GEMINI_API_KEY` (optional, enables Gemini smart parsing)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 2. Database Migrations
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Run the SQL files in `supabase/migrations/` in order (`0001_init_extensions.sql` through `0007_settlements.sql`) inside your Supabase SQL Editor if setting up a fresh database.
 
-## Deploy on Vercel
+### 3. Run Locally & Verify
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm run dev       # http://localhost:3000
+npm test          # Vitest unit tests
+npm run build     # Production build check
+```

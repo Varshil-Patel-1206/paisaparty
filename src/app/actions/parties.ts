@@ -1,0 +1,562 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import {
+  canModifyTargetMember,
+  canPerformPartyAction,
+} from "@/lib/parties/permissions";
+import { createClient } from "@/lib/supabase/server";
+import {
+  createPartySchema,
+  inviteByUsernameSchema,
+  partySettingsSchema,
+  updateMemberRoleSchema,
+  type CreatePartyInput,
+} from "@/lib/validators/party";
+import type { Party, PartyRole } from "@/types/database";
+
+export interface PartyActionResult<T = undefined> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
+
+const uuidSchema = z.string().uuid("Invalid identifier.");
+
+async function getAuthorizedPartyContext(partyId: string) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { error: "Please sign in to continue." as const };
+  }
+
+  if (!uuidSchema.safeParse(partyId).success) {
+    return { error: "Invalid Party identifier." as const };
+  }
+
+  const [partyRes, memberRes] = await Promise.all([
+    supabase.from("parties").select("*").eq("id", partyId).maybeSingle(),
+    supabase
+      .from("party_members")
+      .select("role")
+      .eq("party_id", partyId)
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .maybeSingle(),
+  ]);
+
+  const party = partyRes.data as Party | null;
+  const role = (memberRes.data?.role as PartyRole | undefined) ?? null;
+
+  if (!party || !role) {
+    return { error: "Party not found or access denied." as const };
+  }
+
+  return { supabase, user, party, role };
+}
+
+export async function createPartyAction(
+  input: CreatePartyInput,
+): Promise<PartyActionResult<{ partyId: string }>> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Please sign in to create a Party." };
+  }
+
+  const parsed = createPartySchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Please check your inputs.",
+    };
+  }
+
+  const { data: partyId, error } = await supabase.rpc("create_party_with_owner", {
+    p_name: parsed.data.name,
+    p_description: parsed.data.description?.trim() || null,
+  });
+
+  if (error || !partyId) {
+    return { ok: false, error: error?.message ?? "Could not create Party." };
+  }
+
+  revalidatePath("/parties");
+  revalidatePath("/dashboard");
+  return { ok: true, data: { partyId: String(partyId) } };
+}
+
+export async function respondToInvitationAction(
+  invitationId: string,
+  accept: boolean,
+): Promise<PartyActionResult<{ partyId: string }>> {
+  if (!uuidSchema.safeParse(invitationId).success) {
+    return { ok: false, error: "Invalid invitation ID." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Please sign in to respond." };
+  }
+
+  const { data: partyId, error } = await supabase.rpc(
+    "respond_to_party_invitation",
+    {
+      p_invitation_id: invitationId,
+      p_accept: accept,
+    },
+  );
+
+  if (error || !partyId) {
+    return {
+      ok: false,
+      error: error?.message ?? "Could not respond to invitation.",
+    };
+  }
+
+  revalidatePath("/parties");
+  revalidatePath(`/parties/${String(partyId)}`);
+  revalidatePath(`/parties/${String(partyId)}/members`);
+  return { ok: true, data: { partyId: String(partyId) } };
+}
+
+export async function inviteMemberAction(input: {
+  partyId: string;
+  username: string;
+  role: "admin" | "member" | "viewer";
+}): Promise<PartyActionResult> {
+  const parsed = inviteByUsernameSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid invitation details.",
+    };
+  }
+
+  const ctx = await getAuthorizedPartyContext(parsed.data.partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "invite_members")) {
+    return {
+      ok: false,
+      error: "You do not have permission to invite members to this Party.",
+    };
+  }
+
+  const { data: targetProfile } = await ctx.supabase
+    .from("profiles")
+    .select("id, username")
+    .eq("username", parsed.data.username)
+    .maybeSingle();
+
+  if (!targetProfile) {
+    return {
+      ok: false,
+      error: `No registered user found with @${parsed.data.username}.`,
+    };
+  }
+
+  const { data: existingMember } = await ctx.supabase
+    .from("party_members")
+    .select("id")
+    .eq("party_id", ctx.party.id)
+    .eq("user_id", targetProfile.id)
+    .eq("status", "active")
+    .maybeSingle();
+
+  if (existingMember) {
+    return {
+      ok: false,
+      error: `@${targetProfile.username} is already an active member.`,
+    };
+  }
+
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: invite, error } = await ctx.supabase
+    .from("invitations")
+    .insert({
+      party_id: ctx.party.id,
+      invited_user_id: targetProfile.id,
+      inviter_id: ctx.user.id,
+      role: parsed.data.role,
+      status: "pending",
+      expires_at: expiresAt,
+    })
+    .select("id")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      return {
+        ok: false,
+        error: `@${targetProfile.username} already has a pending invitation.`,
+      };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "invitation.sent",
+    entity_type: "invitation",
+    entity_id: invite.id,
+    metadata: {
+      invited_username: targetProfile.username,
+      role: parsed.data.role,
+    },
+  });
+
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function cancelInvitationAction(
+  partyId: string,
+  invitationId: string,
+): Promise<PartyActionResult> {
+  if (!uuidSchema.safeParse(invitationId).success) {
+    return { ok: false, error: "Invalid invitation ID." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "invite_members")) {
+    return { ok: false, error: "Not authorized to cancel invitations." };
+  }
+
+  const { data, error } = await ctx.supabase
+    .from("invitations")
+    .update({ status: "cancelled", responded_at: new Date().toISOString() })
+    .eq("id", invitationId)
+    .eq("party_id", ctx.party.id)
+    .eq("status", "pending")
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? "Pending invitation not found.",
+    };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "invitation.cancelled",
+    entity_type: "invitation",
+    entity_id: invitationId,
+    metadata: {},
+  });
+
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function updateMemberRoleAction(input: {
+  partyId: string;
+  targetUserId: string;
+  role: "admin" | "member" | "viewer";
+}): Promise<PartyActionResult> {
+  const parsed = updateMemberRoleSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(parsed.data.partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  const { data: targetMember } = await ctx.supabase
+    .from("party_members")
+    .select("role")
+    .eq("party_id", ctx.party.id)
+    .eq("user_id", parsed.data.targetUserId)
+    .eq("status", "active")
+    .maybeSingle();
+
+  if (!targetMember) {
+    return { ok: false, error: "Member not found." };
+  }
+
+  if (
+    !canModifyTargetMember(
+      ctx.party,
+      ctx.role,
+      ctx.user.id,
+      targetMember.role as PartyRole,
+      parsed.data.targetUserId,
+    )
+  ) {
+    return { ok: false, error: "You are not authorized to change this role." };
+  }
+
+  const { error } = await ctx.supabase
+    .from("party_members")
+    .update({ role: parsed.data.role })
+    .eq("party_id", ctx.party.id)
+    .eq("user_id", parsed.data.targetUserId)
+    .eq("status", "active");
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "member.role_updated",
+    entity_type: "party_member",
+    entity_id: parsed.data.targetUserId,
+    metadata: { from_role: targetMember.role, to_role: parsed.data.role },
+  });
+
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function removeMemberAction(
+  partyId: string,
+  targetUserId: string,
+): Promise<PartyActionResult> {
+  if (!uuidSchema.safeParse(targetUserId).success) {
+    return { ok: false, error: "Invalid member ID." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  const { data: targetMember } = await ctx.supabase
+    .from("party_members")
+    .select("role")
+    .eq("party_id", ctx.party.id)
+    .eq("user_id", targetUserId)
+    .eq("status", "active")
+    .maybeSingle();
+
+  if (!targetMember) {
+    return { ok: false, error: "Active member not found." };
+  }
+
+  if (
+    !canModifyTargetMember(
+      ctx.party,
+      ctx.role,
+      ctx.user.id,
+      targetMember.role as PartyRole,
+      targetUserId,
+    )
+  ) {
+    return { ok: false, error: "You cannot remove this member." };
+  }
+
+  const { error } = await ctx.supabase
+    .from("party_members")
+    .update({ status: "removed" })
+    .eq("party_id", ctx.party.id)
+    .eq("user_id", targetUserId);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "member.removed",
+    entity_type: "party_member",
+    entity_id: targetUserId,
+    metadata: { removed_role: targetMember.role },
+  });
+
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function leavePartyAction(
+  partyId: string,
+): Promise<PartyActionResult> {
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "leave_party")) {
+    return {
+      ok: false,
+      error:
+        "Owners must transfer ownership to another active member before leaving.",
+    };
+  }
+
+  const { error } = await ctx.supabase
+    .from("party_members")
+    .update({ status: "left" })
+    .eq("party_id", ctx.party.id)
+    .eq("user_id", ctx.user.id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "member.left",
+    entity_type: "party_member",
+    entity_id: ctx.user.id,
+    metadata: {},
+  });
+
+  revalidatePath("/parties");
+  revalidatePath(`/parties/${ctx.party.id}`);
+  return { ok: true };
+}
+
+export async function transferOwnershipAction(
+  partyId: string,
+  newOwnerId: string,
+): Promise<PartyActionResult> {
+  if (!uuidSchema.safeParse(newOwnerId).success) {
+    return { ok: false, error: "Select a valid member." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "transfer_ownership")) {
+    return { ok: false, error: "Only the Party owner can transfer ownership." };
+  }
+
+  const { error } = await ctx.supabase.rpc("transfer_party_ownership", {
+    p_party_id: ctx.party.id,
+    p_new_owner_id: newOwnerId,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath("/parties");
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function updatePartyPermissionsAction(input: {
+  partyId: string;
+  adminCanInvite: boolean;
+  adminCanManageMembers: boolean;
+  adminCanEditAnyExpense: boolean;
+  membersCanAddExpenses: boolean;
+}): Promise<PartyActionResult> {
+  const parsed = partySettingsSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Invalid permission settings." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(parsed.data.partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (ctx.role !== "owner") {
+    return {
+      ok: false,
+      error: "Only the Party owner can update permission settings.",
+    };
+  }
+
+  const { error } = await ctx.supabase
+    .from("parties")
+    .update({
+      admin_can_invite: parsed.data.adminCanInvite,
+      admin_can_manage_members: parsed.data.adminCanManageMembers,
+      admin_can_edit_any_expense: parsed.data.adminCanEditAnyExpense,
+      members_can_add_expenses: parsed.data.membersCanAddExpenses,
+    })
+    .eq("id", ctx.party.id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "party.permissions_updated",
+    entity_type: "party",
+    entity_id: ctx.party.id,
+    metadata: {
+      admin_can_invite: parsed.data.adminCanInvite,
+      admin_can_manage_members: parsed.data.adminCanManageMembers,
+      admin_can_edit_any_expense: parsed.data.adminCanEditAnyExpense,
+      members_can_add_expenses: parsed.data.membersCanAddExpenses,
+    },
+  });
+
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function archivePartyAction(
+  partyId: string,
+): Promise<PartyActionResult> {
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "archive_party")) {
+    return { ok: false, error: "Only the Party owner can archive this Party." };
+  }
+
+  const { error } = await ctx.supabase
+    .from("parties")
+    .update({ status: "archived" })
+    .eq("id", ctx.party.id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "party.archived",
+    entity_type: "party",
+    entity_id: ctx.party.id,
+    metadata: {},
+  });
+
+  revalidatePath("/parties");
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}

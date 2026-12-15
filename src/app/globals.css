@@ -1,26 +1,84 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  --background: #070A07;
+  --foreground: #F3F5F0;
+  --card: #121B12;
+  --card-foreground: #F3F5F0;
+  --muted: #1B281B;
+  --muted-foreground: #93A190;
+  --border: #263626;
+  --primary: #357D39;
+  --primary-foreground: #F7FAF4;
+  --secondary: #1B281B;
+  --secondary-foreground: #F3F5F0;
+  --accent: #85BB65;
+  --accent-foreground: #111B11;
+  --cream: #EEF2E6;
+  --cream-foreground: #111B11;
+  --destructive: #fb7185;
+  --destructive-foreground: #ffffff;
+  --ring: #357D39;
+  --radius: 1.5rem;
+
+  /* Semantic financial tones tuned for #070A07 / #121B12 dark surfaces */
+  --money-income: #4ade80;
+  --money-expense: #fb7185;
+  --money-settled: #85BB65;
+}
+
+.card-cream {
+  --background: #E4EAD9;
+  --foreground: #111B11;
+  --card: #EEF2E6;
+  --card-foreground: #111B11;
+  --muted: #DCE3CE;
+  --muted-foreground: #4D5E4C;
+  --border: #C9D4BA;
+  --money-income: #15803d;
+  --money-expense: #be123c;
+  --money-settled: #265E29;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-syne), var(--font-jakarta), ui-sans-serif, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #070A07;
+  color: #F3F5F0;
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native date/select controls match dark theme cleanly */
+select option {
+  background-color: #121B12;
+  color: #F3F5F0;
 }

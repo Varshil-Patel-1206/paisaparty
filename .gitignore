@@ -30,8 +30,13 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (keep .env.example tracked, ignore secrets)
 .env*
+!.env.example
+
+# reference source media (production assets live under public/)
+Reference Images/
+reference images/
 
 # vercel
 .vercel
