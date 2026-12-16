@@ -100,6 +100,42 @@ export async function recordSettlementAction(
   return { ok: true };
 }
 
+export async function respondToSettlementAction(
+  partyId: string,
+  settlementId: string,
+  approve: boolean,
+): Promise<SettlementActionResult> {
+  if (
+    !uuidSchema.safeParse(partyId).success ||
+    !uuidSchema.safeParse(settlementId).success
+  ) {
+    return { ok: false, error: "Invalid identifier." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Please sign in to respond to a settlement." };
+  }
+
+  const { error } = await supabase.rpc("respond_to_settlement", {
+    p_settlement_id: settlementId,
+    p_approve: approve,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath(`/parties/${partyId}`);
+  revalidatePath(`/parties/${partyId}/balances`);
+  revalidatePath(`/parties/${partyId}/settlements`);
+  return { ok: true };
+}
+
 export async function reverseSettlementAction(
   partyId: string,
   settlementId: string,

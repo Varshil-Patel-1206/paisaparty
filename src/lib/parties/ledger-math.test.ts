@@ -210,4 +210,40 @@ describe("computePartyBalances (PRD §19 scenarios)", () => {
     expect(explanation.settlementLines).toHaveLength(1);
     expect(explanation.summary.netPositionPaise).toBe(40000);
   });
+
+  it("does not update balances for pending or rejected settlements until confirmed", () => {
+    const result = computePartyBalances(
+      ["jade", "varshil"],
+      [
+        {
+          id: "exp-1",
+          payer_id: "jade",
+          total_paise: 100000,
+          archived_at: null,
+        },
+      ],
+      [
+        { expense_id: "exp-1", user_id: "jade", share_paise: 50000 },
+        { expense_id: "exp-1", user_id: "varshil", share_paise: 50000 },
+      ],
+      [
+        {
+          payer_id: "varshil",
+          receiver_id: "jade",
+          amount_paise: 50000,
+          status: "pending",
+        },
+        {
+          payer_id: "varshil",
+          receiver_id: "jade",
+          amount_paise: 20000,
+          status: "rejected",
+        },
+      ],
+    );
+
+    expect(result.transfers).toEqual([
+      { fromUserId: "varshil", toUserId: "jade", amountPaise: 50000 },
+    ]);
+  });
 });

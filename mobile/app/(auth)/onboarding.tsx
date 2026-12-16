@@ -1,6 +1,14 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import {
   BadgePill,
   BrandMark,
@@ -19,6 +27,7 @@ import { colors, radius } from "../../src/theme";
 
 export default function OnboardingScreen() {
   const { user, refreshProfile, signOut } = useAuth();
+  const insets = useSafeAreaInsets();
 
   const initialName =
     typeof user?.user_metadata?.full_name === "string"
@@ -37,6 +46,7 @@ export default function OnboardingScreen() {
   );
   const [displayName, setDisplayName] = useState(initialName);
   const [timezone, setTimezone] = useState<string>("Asia/Kolkata");
+  const [tzSheetOpen, setTzSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,14 +97,18 @@ export default function OnboardingScreen() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+      >
         <View style={styles.topBar}>
-          <BrandMark />
+          <BrandMark compact />
           <PrimaryButton
             title="Sign out"
             variant="outline"
             onPress={() => void signOut()}
-            style={{ minHeight: 36, paddingHorizontal: 14, paddingVertical: 6 }}
+            style={{ minHeight: 38, paddingHorizontal: 14, paddingVertical: 6 }}
           />
         </View>
 
@@ -130,38 +144,82 @@ export default function OnboardingScreen() {
             onChangeText={setDisplayName}
           />
 
-          <View style={{ gap: 6 }}>
+          <View style={{ gap: 7 }}>
             <Text style={styles.tzLabel}>Timezone</Text>
-            <View style={styles.tzWrap}>
-              {SUPPORTED_TIMEZONES.map((tz) => {
-                const active = timezone === tz;
-                return (
-                  <TouchableOpacity
-                    key={tz}
-                    onPress={() => setTimezone(tz)}
-                    style={[styles.tzChip, active ? styles.tzChipActive : null]}
-                  >
-                    <Text
-                      style={[
-                        styles.tzText,
-                        active ? styles.tzTextActive : null,
-                      ]}
-                    >
-                      {tz}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setTzSheetOpen(true)}
+              style={styles.tzSelectBtn}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <Ionicons name="globe-outline" size={18} color={colors.accent} />
+                <Text style={{ color: colors.text, fontSize: 15, fontWeight: "600" }}>
+                  {timezone}
+                </Text>
+              </View>
+              <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
           </View>
 
           <PrimaryButton
-            title="Finish setup & open Dashboard"
+            title="Finish setup & open Home"
             loading={saving}
             onPress={handleSave}
           />
         </Card>
       </ScrollView>
+
+      <Modal visible={tzSheetOpen} animationType="slide" transparent>
+        <View style={styles.backdrop}>
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 22) },
+            ]}
+          >
+            <View style={styles.sheetHeader}>
+              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "800" }}>
+                Select Timezone
+              </Text>
+              <TouchableOpacity onPress={() => setTzSheetOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 360 }}>
+              {SUPPORTED_TIMEZONES.map((tz) => {
+                const active = tz === timezone;
+                return (
+                  <TouchableOpacity
+                    key={tz}
+                    onPress={() => {
+                      setTimezone(tz);
+                      setTzSheetOpen(false);
+                    }}
+                    style={[styles.tzOption, active ? styles.tzOptionActive : null]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? colors.accent : colors.text,
+                        fontSize: 15,
+                        fontWeight: active ? "800" : "600",
+                      }}
+                    >
+                      {tz}
+                    </Text>
+                    {active ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={20}
+                        color={colors.accent}
+                      />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -174,6 +232,7 @@ const styles = StyleSheet.create({
   container: {
     padding: 20,
     gap: 20,
+    paddingBottom: 36,
   },
   topBar: {
     flexDirection: "row",
@@ -182,8 +241,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 25,
     fontWeight: "800",
+    letterSpacing: -0.5,
   },
   desc: {
     color: colors.textMuted,
@@ -192,11 +252,11 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   errBox: {
-    borderRadius: 12,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: "rgba(251,113,133,0.4)",
     backgroundColor: colors.expenseBg,
-    padding: 10,
+    padding: 12,
   },
   errText: {
     color: "#FDA4AF",
@@ -207,32 +267,48 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     textTransform: "uppercase",
   },
-  tzWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  tzChip: {
-    borderRadius: radius.pill,
+  tzSelectBtn: {
+    minHeight: 48,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bgSubtle,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-  tzChipActive: {
-    backgroundColor: colors.cream,
-    borderColor: colors.cream,
+  backdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.78)",
+    justifyContent: "flex-end",
   },
-  tzText: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
+    borderTopWidth: 1,
+    borderColor: colors.borderStrong,
+    padding: 20,
+    gap: 14,
   },
-  tzTextActive: {
-    color: colors.creamText,
+  sheetHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  tzOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderRadius: radius.md,
+  },
+  tzOptionActive: {
+    backgroundColor: colors.bgSubtle,
   },
 });

@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { format } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { fallbackParsePersonalEntry } from "../lib/ai-fallback";
@@ -17,6 +18,7 @@ import { colors, radius } from "../theme";
 import type { PersonalCategory, PersonalTransaction, TransactionType } from "../types/database";
 import { DatePickerField } from "./date-picker-field";
 import { FieldInput, PrimaryButton } from "./ui";
+import { VoiceMicButton } from "./voice-mic-button";
 
 export function TransactionModal({
   visible,
@@ -35,6 +37,7 @@ export function TransactionModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [type, setType] = useState<TransactionType>("expense");
   const [amountRupees, setAmountRupees] = useState("");
   const [category, setCategory] = useState<string>(SYSTEM_CATEGORIES.expense[0]);
@@ -43,6 +46,7 @@ export function TransactionModal({
   );
   const [counterparty, setCounterparty] = useState("");
   const [note, setNote] = useState("");
+  const [quickOpen, setQuickOpen] = useState(false);
   const [smartPrompt, setSmartPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -50,6 +54,7 @@ export function TransactionModal({
   useEffect(() => {
     if (!visible) return;
     setError(null);
+    setQuickOpen(mode === "create");
     setSmartPrompt("");
     if (mode === "edit" && transaction) {
       setType(transaction.type);
@@ -75,7 +80,7 @@ export function TransactionModal({
     ]),
   );
 
-  function handleSmartFill() {
+  function applySmartFillText(promptText: string) {
     const expCats = [
       ...SYSTEM_CATEGORIES.expense,
       ...customCategories.filter((c) => c.type === "expense").map((c) => c.name),
@@ -84,7 +89,7 @@ export function TransactionModal({
       ...SYSTEM_CATEGORIES.income,
       ...customCategories.filter((c) => c.type === "income").map((c) => c.name),
     ];
-    const parsed = fallbackParsePersonalEntry(smartPrompt, expCats, incCats);
+    const parsed = fallbackParsePersonalEntry(promptText, expCats, incCats);
     if (!parsed) {
       setError("Include a rupee amount like 450 in Quick Entry.");
       return;
@@ -96,6 +101,11 @@ export function TransactionModal({
     setOccurredAt(parsed.occurredAt);
     setCounterparty(parsed.counterparty);
     setNote(parsed.note);
+    setQuickOpen(false);
+  }
+
+  function handleSmartFill() {
+    applySmartFillText(smartPrompt);
   }
 
   async function handleSubmit() {
@@ -157,40 +167,82 @@ export function TransactionModal({
   return (
     <Modal visible={visible} animationType="slide" transparent>
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View
+          style={[
+            styles.sheet,
+            { paddingBottom: Math.max(insets.bottom, 22) },
+          ]}
+        >
           <View style={styles.header}>
             <View>
               <Text style={styles.eyebrow}>PERSONAL LEDGER</Text>
               <Text style={styles.title}>
-                {mode === "create" ? "Add Transaction" : "Edit Transaction"}
+                {mode === "create" ? "New Entry" : "Edit Entry"}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color={colors.textMuted} />
-            </TouchableOpacity>
+            <View style={styles.headerRight}>
+              {mode === "create" ? (
+                <TouchableOpacity
+                  onPress={() => setQuickOpen((o) => !o)}
+                  style={[styles.quickBtn, quickOpen && styles.quickBtnActive]}
+                >
+                  <Ionicons
+                    name="sparkles-outline"
+                    size={14}
+                    color={quickOpen ? colors.creamText : colors.accent}
+                  />
+                  <Text
+                    style={[
+                      styles.quickBtnText,
+                      quickOpen && { color: colors.creamText },
+                    ]}
+                  >
+                    Quick Fill
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={onClose}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={styles.closeBtn}
+              >
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.body}
           >
-            {mode === "create" && (
+            {mode === "create" && quickOpen && (
               <View style={styles.smartBox}>
                 <Text style={styles.smartLabel}>
-                  Smart Quick-Fill (Type a note)
+                  Type or speak a sentence to auto-fill fields
                 </Text>
                 <View style={styles.smartRow}>
-                  <FieldInput
-                    value={smartPrompt}
-                    onChangeText={setSmartPrompt}
-                    placeholder='e.g. "Spent 180 on coffee at Blue Tokai today"'
-                    style={{ flex: 1 }}
+                  <View style={{ flex: 1 }}>
+                    <FieldInput
+                      value={smartPrompt}
+                      onChangeText={setSmartPrompt}
+                      placeholder='e.g. "Spent 180 on coffee today"'
+                    />
+                  </View>
+                  <VoiceMicButton
+                    fieldLabel="Quick Entry"
+                    size="sm"
+                    onTranscript={(spoken) => {
+                      setSmartPrompt(spoken);
+                      applySmartFillText(spoken);
+                    }}
+                    onError={setError}
                   />
                   <PrimaryButton
                     title="Fill"
-                    variant="outline"
+                    variant="cream"
                     onPress={handleSmartFill}
-                    style={{ minHeight: 44 }}
+                    style={{ minHeight: 46, paddingHorizontal: 14 }}
                   />
                 </View>
               </View>
@@ -242,14 +294,19 @@ export function TransactionModal({
             <FieldInput
               label="Amount (INR ₹)"
               keyboardType="decimal-pad"
-              placeholder="450.00"
+              placeholder="450"
               value={amountRupees}
               onChangeText={setAmountRupees}
+              style={{ fontSize: 22, fontWeight: "800" }}
             />
 
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8 }}>
               <Text style={styles.catLabel}>Category</Text>
-              <View style={styles.catWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.catScrollRow}
+              >
                 {categoryChoices.map((cat) => {
                   const selected = category === cat;
                   return (
@@ -272,7 +329,7 @@ export function TransactionModal({
                     </TouchableOpacity>
                   );
                 })}
-              </View>
+              </ScrollView>
             </View>
 
             <DatePickerField value={occurredAt} onChange={setOccurredAt} />
@@ -284,6 +341,13 @@ export function TransactionModal({
               }
               value={counterparty}
               onChangeText={setCounterparty}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel={type === "income" ? "Received from" : "Paid to"}
+                  onTranscript={(spoken) => setCounterparty(spoken)}
+                  onError={setError}
+                />
+              }
             />
 
             <FieldInput
@@ -291,6 +355,15 @@ export function TransactionModal({
               placeholder="Any context..."
               value={note}
               onChangeText={setNote}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel="Notes"
+                  onTranscript={(spoken) =>
+                    setNote((prev) => (prev ? `${prev} ${spoken}` : spoken))
+                  }
+                  onError={setError}
+                />
+              }
             />
 
             <View style={styles.footer}>
@@ -301,7 +374,7 @@ export function TransactionModal({
                 style={{ flex: 1 }}
               />
               <PrimaryButton
-                title={mode === "create" ? "Save" : "Update"}
+                title={mode === "create" ? "Save Entry" : "Update"}
                 loading={saving}
                 onPress={handleSubmit}
                 style={{ flex: 1 }}
@@ -323,47 +396,71 @@ const styles = StyleSheet.create({
   sheet: {
     maxHeight: "90%",
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
     borderTopWidth: 1,
     borderColor: colors.borderStrong,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 24,
   },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
+    alignItems: "center",
     borderBottomWidth: 1,
-    borderBottomColor: "#1C281C",
-    paddingBottom: 12,
+    borderBottomColor: colors.border,
+    paddingBottom: 14,
+  },
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  quickBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  quickBtnActive: {
+    backgroundColor: colors.cream,
+    borderColor: colors.cream,
+  },
+  quickBtnText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "700",
   },
   eyebrow: {
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",
-    letterSpacing: 1.4,
+    letterSpacing: 1.3,
   },
   title: {
     color: colors.text,
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: "800",
     marginTop: 2,
   },
   closeBtn: {
-    padding: 6,
+    padding: 4,
   },
   body: {
-    gap: 14,
-    paddingTop: 14,
-    paddingBottom: 20,
+    gap: 16,
+    paddingTop: 16,
+    paddingBottom: 16,
   },
   smartBox: {
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: "rgba(53,125,57,0.35)",
-    backgroundColor: "#0E170E",
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgSubtle,
     padding: 12,
     gap: 8,
   },
@@ -382,7 +479,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(251,113,133,0.4)",
     backgroundColor: colors.expenseBg,
-    padding: 10,
+    padding: 12,
   },
   errText: {
     color: "#FDA4AF",
@@ -400,7 +497,7 @@ const styles = StyleSheet.create({
   },
   typeBtn: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: radius.pill,
     alignItems: "center",
   },
@@ -413,27 +510,26 @@ const styles = StyleSheet.create({
   typeBtnText: {
     color: colors.textMuted,
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "800",
   },
   catLabel: {
     color: colors.textMuted,
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     textTransform: "uppercase",
   },
-  catWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
+  catScrollRow: {
+    gap: 8,
+    paddingVertical: 2,
   },
   catChip: {
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bgSubtle,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   catChipActive: {
     backgroundColor: colors.cream,
@@ -441,8 +537,8 @@ const styles = StyleSheet.create({
   },
   catChipText: {
     color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "700",
   },
   catChipTextActive: {
     color: colors.creamText,

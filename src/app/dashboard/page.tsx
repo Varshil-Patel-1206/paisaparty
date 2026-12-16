@@ -96,7 +96,7 @@ async function DashboardContent({
             <div className="max-w-xl">
               <p className="inline-flex items-center gap-1.5 rounded-full border border-[#357D39]/40 bg-[#0D160D]/80 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#85BB65] backdrop-blur-md">
                 <Lock className="size-3" aria-hidden="true" />
-                Private Cash Flow · {data.periodLabel}
+                Your Personal Money · {data.periodLabel}
               </p>
 
               <div className="mt-3.5 flex flex-wrap items-center gap-3">
@@ -112,7 +112,7 @@ async function DashboardContent({
                     className="size-4 text-[#85BB65]"
                     aria-hidden="true"
                   />
-                  Isolated personal wealth ledger
+                  Track your daily income & spending
                 </span>
                 <span className="text-[#52665A]">·</span>
                 <span className="font-mono text-xs text-[#93A190]">
@@ -152,7 +152,7 @@ async function DashboardContent({
 
             <CardHeader className="relative z-10 flex flex-row items-center justify-between space-y-0 pb-2">
               <CardDescription className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C6D0C0]">
-                Net Cash Flow
+                Your Balance
               </CardDescription>
               <span className="flex size-8 items-center justify-center rounded-full bg-[#15281F] text-[#85BB65]">
                 <PiggyBank className="size-4" aria-hidden="true" />
@@ -186,7 +186,7 @@ async function DashboardContent({
 
             <CardHeader className="relative z-10 flex flex-row items-center justify-between space-y-0 pb-2">
               <CardDescription className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C6D0C0]">
-                Income
+                Earned
               </CardDescription>
               <span className="flex size-8 items-center justify-center rounded-full bg-[#15281F] text-[#34D399]">
                 <TrendingUp className="size-4" aria-hidden="true" />
@@ -199,7 +199,7 @@ async function DashboardContent({
                 className="text-2xl sm:text-3xl"
               />
               <p className="mt-2 text-xs text-[#B3BEB0]">
-                {data.periodLabel} personal inflows
+                {data.periodLabel} personal income
               </p>
             </CardContent>
           </Card>
@@ -218,7 +218,7 @@ async function DashboardContent({
 
             <CardHeader className="relative z-10 flex flex-row items-center justify-between space-y-0 pb-2">
               <CardDescription className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C6D0C0]">
-                Expense
+                Spent
               </CardDescription>
               <span className="flex size-8 items-center justify-center rounded-full bg-[#2C171B] text-[#FB7185]">
                 <TrendingDown className="size-4" aria-hidden="true" />
@@ -231,11 +231,44 @@ async function DashboardContent({
                 className="text-2xl sm:text-3xl"
               />
               <p className="mt-2 text-xs text-[#B3BEB0]">
-                Excludes shared Party expenses
+                Personal expenses (Parties are separate)
               </p>
             </CardContent>
           </Card>
         </div>
+
+        {summary.transactionCount === 0 && (
+          <Card className="border-[#357D39]/40 bg-[#111A11]/90">
+            <CardHeader className="pb-2">
+              <CardDescription className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#85BB65]">
+                Quick Start Guide
+              </CardDescription>
+              <CardTitle className="text-base text-[#F3F5F0]">
+                New to PaisaParty? Here&apos;s how it works in 3 simple steps
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3 text-sm text-[#D6DFD2] sm:grid-cols-3">
+              <div className="rounded-xl border border-[#243424] bg-[#0D140D] p-3">
+                <p className="font-semibold text-[#F3F5F0]">1. Log personal entries</p>
+                <p className="mt-1 text-xs text-[#9AA897]">
+                  Click Add transaction above to record money you earn or spend.
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#243424] bg-[#0D140D] p-3">
+                <p className="font-semibold text-[#F3F5F0]">2. Split group bills</p>
+                <p className="mt-1 text-xs text-[#9AA897]">
+                  Open Parties to split hostel, rent, or trip expenses with friends.
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#243424] bg-[#0D140D] p-3">
+                <p className="font-semibold text-[#F3F5F0]">3. Approve settlements</p>
+                <p className="mt-1 text-xs text-[#9AA897]">
+                  Settlements stay pending until split members approve so nothing updates by mistake.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Main 2-Column Section */}
         <div className="grid gap-6 lg:grid-cols-12">

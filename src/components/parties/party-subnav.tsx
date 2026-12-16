@@ -18,34 +18,7 @@ export function PartySubnav({
   activeTab,
   memberCount,
 }: PartySubnavProps) {
-  const tabs: Array<{
-    key: PartySubnavProps["activeTab"];
-    label: string;
-    href: string;
-    badge?: string;
-  }> = [
-    { key: "overview", label: "Overview", href: `/parties/${party.id}` },
-    {
-      key: "expenses",
-      label: "Expenses",
-      href: `/parties/${party.id}/expenses`,
-    },
-    {
-      key: "balances",
-      label: "Balances",
-      href: `/parties/${party.id}/balances`,
-    },
-    {
-      key: "settlements",
-      label: "Settlements",
-      href: `/parties/${party.id}/settlements`,
-    },
-    {
-      key: "members",
-      label: `Members (${memberCount})`,
-      href: `/parties/${party.id}/members`,
-    },
-  ];
+  const isMembersTab = activeTab === "members";
 
   return (
     <div className="space-y-5">
@@ -80,7 +53,7 @@ export function PartySubnav({
           <div className="inline-flex items-center gap-2 rounded-full border border-[#263626] bg-[#121B12] px-3.5 py-1.5 text-xs font-medium text-[#93A190]">
             <Users className="size-3.5 text-[#357D39]" aria-hidden="true" />
             <span>
-              {memberCount} active {memberCount === 1 ? "member" : "members"}
+              {memberCount} {memberCount === 1 ? "person" : "people"}
             </span>
           </div>
         </div>
@@ -90,28 +63,28 @@ export function PartySubnav({
         aria-label="Party sections"
         className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-full border border-[#1C281C] bg-[#0E150E] p-1"
       >
-        {tabs.map((tab) => {
-          const active = tab.key === activeTab;
-          return (
-            <Link
-              key={tab.key}
-              href={tab.href}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-all sm:text-sm",
-                active
-                  ? "bg-[#EEF2E6] font-semibold text-[#111B11] shadow-xs"
-                  : "text-[#93A190] hover:text-[#F3F5F0]",
-              )}
-            >
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span className="rounded-full bg-[#357D39]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#85BB65]">
-                  {tab.badge}
-                </span>
-              )}
-            </Link>
-          );
-        })}
+        <Link
+          href={`/parties/${party.id}`}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-all sm:text-sm",
+            !isMembersTab
+              ? "bg-[#EEF2E6] font-semibold text-[#111B11] shadow-xs"
+              : "text-[#93A190] hover:text-[#F3F5F0]",
+          )}
+        >
+          Everything (Splits &amp; Balances)
+        </Link>
+        <Link
+          href={`/parties/${party.id}/members`}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-all sm:text-sm",
+            isMembersTab
+              ? "bg-[#EEF2E6] font-semibold text-[#111B11] shadow-xs"
+              : "text-[#93A190] hover:text-[#F3F5F0]",
+          )}
+        >
+          People &amp; Settings ({memberCount})
+        </Link>
       </nav>
     </div>
   );

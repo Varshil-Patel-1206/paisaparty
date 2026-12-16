@@ -1,7 +1,16 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import {
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import {
+  AvatarCircle,
   BadgePill,
   Card,
   FieldInput,
@@ -14,13 +23,15 @@ import {
   SUPPORTED_TIMEZONES,
 } from "../../src/lib/validators";
 import { useAuth } from "../../src/providers/auth-provider";
-import { colors, radius } from "../../src/theme";
+import { colors, radius, spacing } from "../../src/theme";
 
 export default function SettingsScreen() {
   const { user, profile, refreshProfile, signOut } = useAuth();
+  const insets = useSafeAreaInsets();
   const [username, setUsername] = useState(profile?.username ?? "");
   const [displayName, setDisplayName] = useState(profile?.display_name ?? "");
   const [timezone, setTimezone] = useState(profile?.timezone ?? "Asia/Kolkata");
+  const [tzSheetOpen, setTzSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     ok: boolean;
@@ -76,13 +87,39 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.container}
+      >
         <View>
           <Text style={styles.eyebrow}>ACCOUNT PREFERENCES</Text>
-          <Text style={styles.title}>Profile &amp; Settings</Text>
+          <Text style={styles.title}>Settings</Text>
         </View>
 
-        <Card style={{ gap: 14 }}>
+        {/* User Identity Header */}
+        <Card style={styles.profileBanner}>
+          <AvatarCircle
+            label={displayName || username || "P"}
+            size={54}
+            tone="cream"
+          />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={styles.bannerName} numberOfLines={1}>
+              {profile?.display_name || "PaisaParty User"}
+            </Text>
+            <Text style={styles.bannerHandle} numberOfLines={1}>
+              @{profile?.username || "username"}
+            </Text>
+            <Text style={styles.bannerEmail} numberOfLines={1}>
+              {user?.email ?? "Signed in with Google"}
+            </Text>
+          </View>
+          <BadgePill label="Google" tone="settled" />
+        </Card>
+
+        {/* Profile Edit Form */}
+        <Card style={{ gap: 16 }}>
           {feedback ? (
             <View
               style={[
@@ -93,7 +130,7 @@ export default function SettingsScreen() {
               <Text
                 style={{
                   color: feedback.ok ? "#6EE7B7" : "#FDA4AF",
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: "600",
                 }}
               >
@@ -103,7 +140,7 @@ export default function SettingsScreen() {
           ) : null}
 
           <FieldInput
-            label="Unique Username"
+            label="Unique Username (@handle)"
             autoCapitalize="none"
             autoCorrect={false}
             value={username}
@@ -116,29 +153,23 @@ export default function SettingsScreen() {
             onChangeText={setDisplayName}
           />
 
-          <View style={{ gap: 6 }}>
+          <View style={{ gap: 7 }}>
             <Text style={styles.label}>Timezone</Text>
-            <View style={styles.tzWrap}>
-              {SUPPORTED_TIMEZONES.map((tz) => {
-                const active = timezone === tz;
-                return (
-                  <TouchableOpacity
-                    key={tz}
-                    onPress={() => setTimezone(tz)}
-                    style={[styles.tzChip, active ? styles.tzChipActive : null]}
-                  >
-                    <Text
-                      style={[
-                        styles.tzText,
-                        active ? styles.tzTextActive : null,
-                      ]}
-                    >
-                      {tz}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setTzSheetOpen(true)}
+              style={styles.tzSelectBtn}
+            >
+              <View style={styles.tzSelectLeft}>
+                <Ionicons name="globe-outline" size={18} color={colors.accent} />
+                <Text style={styles.tzSelectValue}>{timezone}</Text>
+              </View>
+              <Ionicons
+                name="chevron-down"
+                size={18}
+                color={colors.textMuted}
+              />
+            </TouchableOpacity>
           </View>
 
           <PrimaryButton
@@ -148,26 +179,68 @@ export default function SettingsScreen() {
           />
         </Card>
 
-        <Card style={{ gap: 14 }}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Google Account</Text>
-            <BadgePill label="Connected" tone="settled" />
-          </View>
-
-          <View style={styles.emailBox}>
-            <Text style={styles.label}>EMAIL</Text>
-            <Text style={styles.emailText}>
-              {user?.email ?? "Signed in with Google"}
-            </Text>
-          </View>
-
-          <PrimaryButton
-            title="Sign out"
-            variant="outline"
-            onPress={() => void signOut()}
-          />
-        </Card>
+        {/* Sign Out */}
+        <PrimaryButton
+          title="Sign out"
+          icon="log-out-outline"
+          variant="outline"
+          onPress={() => void signOut()}
+        />
       </ScrollView>
+
+      {/* Clean Timezone Picker Sheet */}
+      <Modal visible={tzSheetOpen} animationType="slide" transparent>
+        <View style={styles.backdrop}>
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 22) },
+            ]}
+          >
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Select Timezone</Text>
+              <TouchableOpacity
+                onPress={() => setTzSheetOpen(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 360 }}>
+              {SUPPORTED_TIMEZONES.map((tz) => {
+                const active = tz === timezone;
+                return (
+                  <TouchableOpacity
+                    key={tz}
+                    onPress={() => {
+                      setTimezone(tz);
+                      setTzSheetOpen(false);
+                    }}
+                    style={[styles.tzOption, active ? styles.tzOptionActive : null]}
+                  >
+                    <Text
+                      style={[
+                        styles.tzOptionText,
+                        active ? { color: colors.accent, fontWeight: "800" } : null,
+                      ]}
+                    >
+                      {tz}
+                    </Text>
+                    {active ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={20}
+                        color={colors.accent}
+                      />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -178,26 +251,47 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   container: {
-    padding: 16,
-    gap: 14,
+    paddingHorizontal: spacing.pageX,
+    paddingTop: 14,
     paddingBottom: 32,
+    gap: 18,
   },
   eyebrow: {
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",
-    letterSpacing: 1.5,
+    letterSpacing: 1.4,
   },
   title: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: "800",
+    letterSpacing: -0.6,
     marginTop: 2,
   },
+  profileBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+  bannerName: {
+    color: colors.text,
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  bannerHandle: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  bannerEmail: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
   msgBox: {
-    borderRadius: 12,
+    borderRadius: radius.md,
     borderWidth: 1,
-    padding: 10,
+    padding: 12,
   },
   okBox: {
     backgroundColor: colors.incomeBg,
@@ -211,55 +305,68 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     textTransform: "uppercase",
   },
-  tzWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  tzChip: {
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bgSubtle,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  tzChipActive: {
-    backgroundColor: colors.cream,
-    borderColor: colors.cream,
-  },
-  tzText: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  tzTextActive: {
-    color: colors.creamText,
-  },
-  rowBetween: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: 17,
-    fontWeight: "800",
-  },
-  emailBox: {
+  tzSelectBtn: {
+    minHeight: 48,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bgSubtle,
-    padding: 12,
-    gap: 4,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-  emailText: {
+  tzSelectLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  tzSelectValue: {
     color: colors.text,
-    fontSize: 14,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  backdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.78)",
+    justifyContent: "flex-end",
+  },
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
+    borderTopWidth: 1,
+    borderColor: colors.borderStrong,
+    padding: 20,
+    gap: 14,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  sheetTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  tzOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderRadius: radius.md,
+  },
+  tzOptionActive: {
+    backgroundColor: colors.bgSubtle,
+  },
+  tzOptionText: {
+    color: colors.text,
+    fontSize: 15,
     fontWeight: "600",
   },
 });

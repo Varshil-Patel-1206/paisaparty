@@ -6,6 +6,11 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FEF1DE"
+    },
     "userInterfaceStyle": "dark",
     "backgroundColor": "#070A07",
     "ios": {
@@ -15,7 +20,7 @@
     "android": {
       "package": "com.paisaparty.app",
       "adaptiveIcon": {
-        "backgroundColor": "#070A07",
+        "backgroundColor": "#FEF1DE",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -27,7 +32,28 @@
     },
     "plugins": [
       "expo-router",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-navigation-bar",
+        {
+          "hidden": true,
+          "style": "light",
+          "enforceContrast": false
+        }
+      ],
+      "expo-font",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow PaisaParty to use your microphone for voice expense entry.",
+          "speechRecognitionPermission": "Allow PaisaParty to recognize your voice for expense entry.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.as",
+            "com.google.android.tts"
+          ]
+        }
+      ]
     ],
     "extra": {
       "router": {

@@ -10,15 +10,21 @@ import type {
   ExpenseShare,
   PartyExpense,
   Settlement,
+  SettlementApproval,
 } from "@/types/database";
 
 export interface PartyLedgerSummaryResult {
   expensesSchemaReady: boolean;
   settlementsSchemaReady: boolean;
+  approvalsSchemaReady: boolean;
   schemaError?: string;
   computation: PartyBalanceComputation;
   explanationsByUser: Record<string, MemberBalanceExplanation>;
+  expenses: PartyExpense[];
+  shares: ExpenseShare[];
+  payers: ExpensePayer[];
   settlements: Settlement[];
+  approvalsBySettlement: Record<string, SettlementApproval[]>;
 }
 
 function isSchemaIssue(code?: string | null): boolean {
@@ -109,12 +115,39 @@ export async function getPartyLedgerSummary(
     );
   }
 
+  const settlementIds = settlements.map((s) => s.id);
+  let approvalsSchemaReady = true;
+  const approvalsBySettlement: Record<string, SettlementApproval[]> = {};
+
+  if (settlementIds.length > 0) {
+    const approvalsRes = await supabase
+      .from("settlement_approvals")
+      .select("*")
+      .in("settlement_id", settlementIds)
+      .returns<SettlementApproval[]>();
+
+    if (approvalsRes.error && isSchemaIssue(approvalsRes.error.code)) {
+      approvalsSchemaReady = false;
+    } else if (approvalsRes.data) {
+      for (const ap of approvalsRes.data) {
+        const list = approvalsBySettlement[ap.settlement_id] ?? [];
+        list.push(ap);
+        approvalsBySettlement[ap.settlement_id] = list;
+      }
+    }
+  }
+
   return {
     expensesSchemaReady,
     settlementsSchemaReady,
+    approvalsSchemaReady,
     schemaError: expensesRes.error?.message ?? settlementsRes.error?.message,
     computation,
     explanationsByUser,
+    expenses,
+    shares,
+    payers,
     settlements,
+    approvalsBySettlement,
   };
 }

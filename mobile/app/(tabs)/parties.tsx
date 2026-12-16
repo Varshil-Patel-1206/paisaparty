@@ -9,20 +9,22 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
+  AvatarCircle,
   BadgePill,
   Card,
   FieldInput,
   PrimaryButton,
 } from "../../src/components/ui";
+import { VoiceMicButton } from "../../src/components/voice-mic-button";
 import { ROLE_LABELS } from "../../src/lib/permissions";
 import { supabase } from "../../src/lib/supabase";
 import { createPartySchema } from "../../src/lib/validators";
 import { useAuth } from "../../src/providers/auth-provider";
-import { colors, radius } from "../../src/theme";
+import { colors, radius, spacing } from "../../src/theme";
 import type { Invitation, Party, PartyRole, Profile } from "../../src/types/database";
 
 interface PartyItem {
@@ -40,6 +42,7 @@ interface IncomingInvite {
 export default function PartiesScreen() {
   const { user } = useAuth();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [parties, setParties] = useState<PartyItem[]>([]);
   const [invites, setInvites] = useState<IncomingInvite[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -172,6 +175,7 @@ export default function PartiesScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView
+        showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
@@ -187,28 +191,32 @@ export default function PartiesScreen() {
             <Text style={styles.title}>Parties</Text>
           </View>
           <PrimaryButton
-            title="+ New Party"
+            title="New Party"
+            icon="add"
             onPress={() => {
               setCreateErr(null);
               setCreateOpen(true);
             }}
-            style={{ minHeight: 40, paddingHorizontal: 14 }}
+            style={{ minHeight: 42, paddingHorizontal: 16, paddingVertical: 8 }}
           />
         </View>
 
         {invites.length > 0 && (
-          <Card variant="cream" style={{ gap: 12 }}>
-            <Text style={[styles.sectionTitle, { color: colors.creamText }]}>
-              Pending Invitations ({invites.length})
-            </Text>
+          <Card variant="cream" style={{ gap: 14 }}>
+            <View style={styles.inviteHeaderRow}>
+              <Text style={[styles.sectionTitle, { color: colors.creamText }]}>
+                Pending Invitations
+              </Text>
+              <BadgePill label={`${invites.length}`} tone="dark" />
+            </View>
             {invites.map(({ invitation, party, inviter }) => (
               <View key={invitation.id} style={styles.inviteRow}>
-                <View style={{ gap: 4 }}>
+                <View style={{ gap: 3 }}>
                   <Text style={[styles.inviteParty, { color: colors.creamText }]}>
                     {party.name}
                   </Text>
-                  <Text style={{ color: "#50614F", fontSize: 12 }}>
-                    Role: {ROLE_LABELS[invitation.role]} · Invited by{" "}
+                  <Text style={{ color: colors.creamMuted, fontSize: 12 }}>
+                    {ROLE_LABELS[invitation.role]} · Invited by{" "}
                     {inviter ? `@${inviter.username}` : "a member"}
                   </Text>
                 </View>
@@ -216,13 +224,13 @@ export default function PartiesScreen() {
                   <PrimaryButton
                     title="Accept"
                     onPress={() => void respondInvite(invitation.id, true)}
-                    style={{ flex: 1, minHeight: 38, paddingVertical: 8 }}
+                    style={{ flex: 1, minHeight: 40, paddingVertical: 8 }}
                   />
                   <PrimaryButton
                     title="Decline"
                     variant="outline"
                     onPress={() => void respondInvite(invitation.id, false)}
-                    style={{ flex: 1, minHeight: 38, paddingVertical: 8 }}
+                    style={{ flex: 1, minHeight: 40, paddingVertical: 8 }}
                   />
                 </View>
               </View>
@@ -231,59 +239,74 @@ export default function PartiesScreen() {
         )}
 
         {parties.length === 0 ? (
-          <Card style={{ alignItems: "center", gap: 10, paddingVertical: 28 }}>
-            <Ionicons name="people-outline" size={30} color={colors.accent} />
+          <Card style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="people-outline" size={28} color={colors.accent} />
+            </View>
             <Text style={styles.sectionTitle}>No Parties yet</Text>
             <Text style={styles.emptyDesc}>
-              Create a Party for a trip, flatmates, or hostel bill and invite
-              friends by @username.
+              Split trips, hostel bills, or flat rent with friends down to the
+              exact paisa.
             </Text>
             <PrimaryButton
               title="Create first Party"
               variant="cream"
               onPress={() => setCreateOpen(true)}
+              style={{ marginTop: 4 }}
             />
           </Card>
         ) : (
-          parties.map(({ party, myRole, memberCount }) => (
-            <TouchableOpacity
-              key={party.id}
-              activeOpacity={0.85}
-              onPress={() => router.push(`/party/${party.id}`)}
-            >
-              <Card style={{ gap: 10 }}>
-                <View style={styles.partyTop}>
-                  <Text style={styles.partyName} numberOfLines={1}>
-                    {party.name}
-                  </Text>
-                  <BadgePill
-                    label={ROLE_LABELS[myRole]}
-                    tone={party.status === "archived" ? "muted" : "settled"}
+          <View style={{ gap: 12 }}>
+            {parties.map(({ party, myRole, memberCount }) => (
+              <TouchableOpacity
+                key={party.id}
+                activeOpacity={0.8}
+                onPress={() => router.push(`/party/${party.id}`)}
+              >
+                <Card style={styles.partyCard}>
+                  <AvatarCircle label={party.name} size={46} tone="emerald" />
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <View style={styles.partyTitleRow}>
+                      <Text style={styles.partyName} numberOfLines={1}>
+                        {party.name}
+                      </Text>
+                      <BadgePill
+                        label={ROLE_LABELS[myRole]}
+                        tone={party.status === "archived" ? "muted" : "settled"}
+                      />
+                    </View>
+                    <Text style={styles.partyMeta} numberOfLines={1}>
+                      {memberCount} {memberCount === 1 ? "member" : "members"} ·{" "}
+                      {party.base_currency}
+                      {party.description ? ` · ${party.description}` : ""}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={colors.textMuted}
                   />
-                </View>
-                <Text style={styles.partyDesc} numberOfLines={2}>
-                  {party.description ||
-                    "Shared expenses and transparent settlements."}
-                </Text>
-                <View style={styles.partyFoot}>
-                  <Text style={styles.partyMeta}>
-                    {memberCount} {memberCount === 1 ? "member" : "members"} ·{" "}
-                    {party.base_currency}
-                  </Text>
-                  <Text style={styles.openLink}>Open →</Text>
-                </View>
-              </Card>
-            </TouchableOpacity>
-          ))
+                </Card>
+              </TouchableOpacity>
+            ))}
+          </View>
         )}
       </ScrollView>
 
       <Modal visible={createOpen} animationType="slide" transparent>
         <View style={styles.backdrop}>
-          <View style={styles.sheet}>
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 22) },
+            ]}
+          >
             <View style={styles.sheetHeader}>
               <Text style={styles.sectionTitle}>Create a Party</Text>
-              <TouchableOpacity onPress={() => setCreateOpen(false)}>
+              <TouchableOpacity
+                onPress={() => setCreateOpen(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
                 <Ionicons name="close" size={22} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
@@ -299,12 +322,30 @@ export default function PartiesScreen() {
               placeholder="Goa Weekend, Flat 402, Hostel..."
               value={name}
               onChangeText={setName}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel="Party Name"
+                  onTranscript={(spoken) => setName(spoken)}
+                  onError={setCreateErr}
+                />
+              }
             />
             <FieldInput
               label="Description (optional)"
               placeholder="Trip expenses, rent & electricity..."
               value={description}
               onChangeText={setDescription}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel="Description"
+                  onTranscript={(spoken) =>
+                    setDescription((prev) =>
+                      prev ? `${prev} ${spoken}` : spoken,
+                    )
+                  }
+                  onError={setCreateErr}
+                />
+              }
             />
             <View style={styles.sheetFoot}>
               <PrimaryButton
@@ -333,9 +374,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   container: {
-    padding: 16,
-    gap: 12,
+    paddingHorizontal: spacing.pageX,
+    paddingTop: 14,
     paddingBottom: 32,
+    gap: 18,
   },
   header: {
     flexDirection: "row",
@@ -343,15 +385,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   eyebrow: {
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",
-    letterSpacing: 1.5,
+    letterSpacing: 1.4,
   },
   title: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: "800",
+    letterSpacing: -0.6,
     marginTop: 2,
   },
   sectionTitle: {
@@ -359,11 +402,16 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: "800",
   },
+  inviteHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   inviteRow: {
     gap: 10,
     borderTopWidth: 1,
-    borderTopColor: "rgba(17,27,17,0.12)",
-    paddingTop: 10,
+    borderTopColor: "rgba(16,25,16,0.12)",
+    paddingTop: 12,
   },
   inviteParty: {
     fontSize: 15,
@@ -371,47 +419,49 @@ const styles = StyleSheet.create({
   },
   inviteBtns: {
     flexDirection: "row",
-    gap: 8,
+    gap: 10,
+  },
+  emptyCard: {
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 32,
+  },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "rgba(47, 133, 90, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   emptyDesc: {
     color: colors.textMuted,
     fontSize: 13,
     textAlign: "center",
-    lineHeight: 19,
+    lineHeight: 20,
+    maxWidth: 280,
   },
-  partyTop: {
+  partyCard: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    gap: 10,
+    gap: 14,
+    paddingVertical: 16,
+  },
+  partyTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
   },
   partyName: {
     flex: 1,
     color: colors.text,
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: "800",
-  },
-  partyDesc: {
-    color: colors.textMuted,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  partyFoot: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderTopWidth: 1,
-    borderTopColor: "#1C281C",
-    paddingTop: 10,
   },
   partyMeta: {
     color: colors.textMuted,
     fontSize: 12,
-  },
-  openLink: {
-    color: colors.accent,
-    fontSize: 13,
-    fontWeight: "700",
   },
   backdrop: {
     flex: 1,
@@ -420,8 +470,8 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
     borderTopWidth: 1,
     borderColor: colors.borderStrong,
     padding: 20,
@@ -437,7 +487,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.expenseBg,
     borderWidth: 1,
     borderColor: "rgba(251,113,133,0.4)",
-    padding: 10,
+    padding: 12,
   },
   errText: {
     color: "#FDA4AF",

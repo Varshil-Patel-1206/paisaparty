@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canMemberLeaveParty,
   canModifyTargetMember,
   canPerformPartyAction,
   type PartyPolicyFlags,
@@ -32,13 +33,28 @@ describe("canPerformPartyAction", () => {
     ).toBe(false);
   });
 
-  it("enforces owner-only transfer & prevents owner from leaving directly", () => {
+  it("enforces owner-only delete, co-owner management, transfer & leave rules", () => {
     expect(
       canPerformPartyAction(defaultActiveParty, "owner", "transfer_ownership"),
     ).toBe(true);
+    expect(
+      canPerformPartyAction(defaultActiveParty, "owner", "manage_co_owners"),
+    ).toBe(true);
+    expect(
+      canPerformPartyAction(
+        { ...defaultActiveParty, status: "archived" },
+        "owner",
+        "delete_party",
+      ),
+    ).toBe(true);
+    expect(
+      canPerformPartyAction(defaultActiveParty, "admin", "delete_party"),
+    ).toBe(false);
     expect(canPerformPartyAction(defaultActiveParty, "owner", "leave_party")).toBe(
       false,
     );
+    expect(canMemberLeaveParty(defaultActiveParty, "owner", 1)).toBe(false);
+    expect(canMemberLeaveParty(defaultActiveParty, "owner", 2)).toBe(true);
     expect(
       canPerformPartyAction(defaultActiveParty, "admin", "transfer_ownership"),
     ).toBe(false);

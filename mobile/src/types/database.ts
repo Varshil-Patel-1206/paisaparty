@@ -3,7 +3,13 @@ export type MembershipStatus = "active" | "left" | "removed";
 export type InvitationStatus = "pending" | "accepted" | "declined" | "expired";
 export type TransactionType = "income" | "expense";
 export type SplitMethod = "equal" | "fixed" | "percentage";
-export type SettlementStatus = "reported" | "confirmed" | "reversed";
+export type SettlementStatus =
+  | "pending"
+  | "reported"
+  | "confirmed"
+  | "rejected"
+  | "reversed";
+export type SettlementApprovalDecision = "pending" | "approved" | "rejected";
 
 export interface Profile {
   id: string;
@@ -129,5 +135,14 @@ export interface Settlement {
   settled_at: string;
   note: string | null;
   created_by: string;
+  created_at: string;
+}
+
+export interface SettlementApproval {
+  id: string;
+  settlement_id: string;
+  user_id: string;
+  decision: SettlementApprovalDecision;
+  decided_at: string | null;
   created_at: string;
 }

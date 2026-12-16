@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { format } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { parseRupeesToPaise } from "../lib/currency";
@@ -16,6 +17,7 @@ import { colors, radius } from "../theme";
 import { DatePickerField } from "./date-picker-field";
 import type { MemberProfileLite } from "./party-expense-modal";
 import { FieldInput, PrimaryButton } from "./ui";
+import { VoiceMicButton } from "./voice-mic-button";
 
 function generateIdempotencyKey() {
   return `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -42,6 +44,7 @@ export function SettlementModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [payerId, setPayerId] = useState(currentUserId);
   const [receiverId, setReceiverId] = useState(currentUserId);
   const [amountRupees, setAmountRupees] = useState("");
@@ -119,28 +122,37 @@ export function SettlementModal({
   return (
     <Modal visible={visible} animationType="slide" transparent>
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View
+          style={[
+            styles.sheet,
+            { paddingBottom: Math.max(insets.bottom, 22) },
+          ]}
+        >
           <View style={styles.header}>
             <View>
               <Text style={styles.eyebrow}>MANUAL REPAYMENT</Text>
               <Text style={styles.title}>Record Settlement</Text>
             </View>
-            <TouchableOpacity onPress={onClose}>
+            <TouchableOpacity
+              onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
 
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.body}
           >
             <View style={styles.infoBox}>
               <Text style={styles.infoText}>
-                Settle via UPI, cash, or bank transfer, then log it here as{" "}
+                Starts as{" "}
                 <Text style={{ fontWeight: "700", color: colors.text }}>
-                  Manual · Self-reported
+                  Pending approval
                 </Text>
-                .
+                . Balances update only after the other split members approve.
               </Text>
             </View>
 
@@ -150,9 +162,13 @@ export function SettlementModal({
               </View>
             ) : null}
 
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8 }}>
               <Text style={styles.label}>WHO PAID</Text>
-              <View style={styles.chipWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipWrap}
+              >
                 {members.map(({ profile }) => {
                   const active = payerId === profile.id;
                   return (
@@ -173,12 +189,16 @@ export function SettlementModal({
                     </TouchableOpacity>
                   );
                 })}
-              </View>
+              </ScrollView>
             </View>
 
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8 }}>
               <Text style={styles.label}>PAID TO</Text>
-              <View style={styles.chipWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipWrap}
+              >
                 {members.map(({ profile }) => {
                   const active = receiverId === profile.id;
                   return (
@@ -199,15 +219,16 @@ export function SettlementModal({
                     </TouchableOpacity>
                   );
                 })}
-              </View>
+              </ScrollView>
             </View>
 
             <FieldInput
               label="Amount (INR ₹)"
               keyboardType="decimal-pad"
-              placeholder="500.00"
+              placeholder="500"
               value={amountRupees}
               onChangeText={setAmountRupees}
+              style={{ fontSize: 22, fontWeight: "800" }}
             />
 
             <DatePickerField
@@ -221,6 +242,15 @@ export function SettlementModal({
               placeholder="UPI transfer, cash returned..."
               value={note}
               onChangeText={setNote}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel="Reference note"
+                  onTranscript={(spoken) =>
+                    setNote((prev) => (prev ? `${prev} ${spoken}` : spoken))
+                  }
+                  onError={setError}
+                />
+              }
             />
 
             <View style={styles.footer}>
@@ -253,44 +283,43 @@ const styles = StyleSheet.create({
   sheet: {
     maxHeight: "90%",
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
     borderTopWidth: 1,
     borderColor: colors.borderStrong,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 24,
   },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
+    alignItems: "center",
     borderBottomWidth: 1,
-    borderBottomColor: "#1C281C",
-    paddingBottom: 12,
+    borderBottomColor: colors.border,
+    paddingBottom: 14,
   },
   eyebrow: {
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",
-    letterSpacing: 1.4,
+    letterSpacing: 1.3,
   },
   title: {
     color: colors.text,
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: "800",
     marginTop: 2,
   },
   body: {
-    gap: 14,
-    paddingTop: 14,
-    paddingBottom: 20,
+    gap: 16,
+    paddingTop: 16,
+    paddingBottom: 16,
   },
   infoBox: {
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(133,187,101,0.3)",
-    backgroundColor: "#121D12",
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgSubtle,
     padding: 12,
   },
   infoText: {
@@ -303,7 +332,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(251,113,133,0.4)",
     backgroundColor: colors.expenseBg,
-    padding: 10,
+    padding: 12,
   },
   errText: {
     color: "#FDA4AF",
@@ -314,20 +343,19 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
   },
   chipWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
+    gap: 8,
+    paddingVertical: 2,
   },
   chip: {
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bgSubtle,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   chipActive: {
     backgroundColor: colors.cream,
@@ -335,8 +363,8 @@ const styles = StyleSheet.create({
   },
   chipText: {
     color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "700",
   },
   chipTextActive: {
     color: colors.creamText,

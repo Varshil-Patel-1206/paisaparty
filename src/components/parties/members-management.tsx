@@ -16,8 +16,10 @@ import {
 import {
   archivePartyAction,
   cancelInvitationAction,
+  deletePartyAction,
   leavePartyAction,
   removeMemberAction,
+  setCoOwnerAction,
   transferOwnershipAction,
   updateMemberRoleAction,
   updatePartyPermissionsAction,
@@ -33,6 +35,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
+  canMemberLeaveParty,
   canModifyTargetMember,
   canPerformPartyAction,
   ROLE_LABELS,
@@ -80,12 +83,21 @@ export function MembersManagement({
   const otherActiveMembers = members.filter(
     (m) => m.profile.id !== currentUserId,
   );
+  const activeOwnerCount = members.filter(
+    (m) => m.membership.role === "owner",
+  ).length;
+  const nonOwnerMembers = otherActiveMembers.filter(
+    (m) => m.membership.role !== "owner",
+  );
   const [transferTargetId, setTransferTargetId] = useState<string>(
     otherActiveMembers[0]?.profile.id ?? "",
   );
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const canInvite = canPerformPartyAction(party, myRole, "invite_members");
   const isOwner = myRole === "owner" && party.status === "active";
+  const canDeleteParty = canPerformPartyAction(party, myRole, "delete_party");
+  const canLeave = canMemberLeaveParty(party, myRole, activeOwnerCount);
 
   async function runAction(
     key: string,
@@ -242,17 +254,66 @@ export function MembersManagement({
                           </Button>
                         </>
                       ) : (
-                        <Badge
-                          variant={
-                            membership.role === "owner" ? "settled" : "outline"
-                          }
-                        >
-                          {membership.role === "owner" && (
-                            <Crown className="size-3" aria-hidden="true" />
-                          )}
-                          {ROLE_LABELS[membership.role]}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant={
+                              membership.role === "owner" ? "settled" : "outline"
+                            }
+                          >
+                            {membership.role === "owner" && (
+                              <Crown className="size-3" aria-hidden="true" />
+                            )}
+                            {ROLE_LABELS[membership.role]}
+                          </Badge>
+                          {isOwner &&
+                            membership.role === "owner" &&
+                            !isSelf &&
+                            activeOwnerCount > 1 && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busyKey === `demote-${profile.id}`}
+                                onClick={() =>
+                                  runAction(
+                                    `demote-${profile.id}`,
+                                    () =>
+                                      setCoOwnerAction(
+                                        party.id,
+                                        profile.id,
+                                        false,
+                                      ),
+                                    `Changed @${profile.username} from Co-Owner to Admin.`,
+                                  )
+                                }
+                              >
+                                Make Admin
+                              </Button>
+                            )}
+                        </div>
                       )}
+                      {isOwner &&
+                        membership.role !== "owner" &&
+                        !isSelf && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busyKey === `promote-${profile.id}`}
+                            title={`Make @${profile.username} a Co-Owner`}
+                            onClick={() =>
+                              runAction(
+                                `promote-${profile.id}`,
+                                () =>
+                                  setCoOwnerAction(party.id, profile.id, true),
+                                `@${profile.username} is now a Co-Owner.`,
+                              )
+                            }
+                          >
+                            <Crown className="size-3" aria-hidden="true" />
+                            Co-Owner
+                          </Button>
+                        )}
                     </div>
                   </div>
                 );
@@ -448,22 +509,32 @@ export function MembersManagement({
               {isOwner && (
                 <div className="space-y-2.5 rounded-2xl border border-[#263626] bg-[#0C130C] p-4">
                   <p className="text-xs font-semibold text-[#F3F5F0]">
-                    Transfer Ownership
+                    Ownership &amp; Co-Owners ({activeOwnerCount}{" "}
+                    {activeOwnerCount === 1 ? "owner" : "owners"})
                   </p>
-                  {otherActiveMembers.length === 0 ? (
+                  <p className="text-xs text-[#93A190]">
+                    Add Co-Owners from the member list above, or transfer your
+                    ownership below (you become Admin).
+                  </p>
+                  {nonOwnerMembers.length === 0 ? (
                     <p className="text-xs text-[#93A190]">
-                      Invite and onboard another active member before you can
-                      transfer ownership.
+                      No non-owner members to transfer ownership to yet.
                     </p>
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         aria-label="New Party owner"
-                        value={transferTargetId}
+                        value={
+                          nonOwnerMembers.some(
+                            (m) => m.profile.id === transferTargetId,
+                          )
+                            ? transferTargetId
+                            : (nonOwnerMembers[0]?.profile.id ?? "")
+                        }
                         onChange={(e) => setTransferTargetId(e.target.value)}
                         className="h-9 w-full min-w-0 flex-1 rounded-xl border border-[#263626] bg-[#121B12] px-2.5 text-xs text-[#F3F5F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#357D39]/60"
                       >
-                        {otherActiveMembers.map((m) => (
+                        {nonOwnerMembers.map((m) => (
                           <option key={m.profile.id} value={m.profile.id}>
                             {m.profile.display_name} (@{m.profile.username})
                           </option>
@@ -473,20 +544,20 @@ export function MembersManagement({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={
-                          !transferTargetId || busyKey === "transfer-owner"
-                        }
-                        onClick={() =>
-                          runAction(
-                            "transfer-owner",
-                            () =>
-                              transferOwnershipAction(
-                                party.id,
-                                transferTargetId,
-                              ),
-                            "Ownership transferred. You are now an Admin.",
+                        disabled={busyKey === "transfer-owner"}
+                        onClick={() => {
+                          const target = nonOwnerMembers.some(
+                            (m) => m.profile.id === transferTargetId,
                           )
-                        }
+                            ? transferTargetId
+                            : (nonOwnerMembers[0]?.profile.id ?? "");
+                          if (!target) return;
+                          void runAction(
+                            "transfer-owner",
+                            () => transferOwnershipAction(party.id, target),
+                            "Ownership transferred. You are now an Admin.",
+                          );
+                        }}
                       >
                         {busyKey === "transfer-owner" && (
                           <Loader2
@@ -502,42 +573,44 @@ export function MembersManagement({
               )}
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {myRole === "owner" ? (
+                {!canLeave && myRole === "owner" ? (
                   <p className="text-xs text-[#93A190]">
-                    Owners must transfer ownership to another member before
-                    leaving, or archive the Party below.
+                    You are the only Owner. Add a Co-Owner or transfer ownership
+                    before leaving, or archive/delete this Party below.
                   </p>
                 ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busyKey === "leave-party"}
-                    onClick={() =>
-                      runAction(
-                        "leave-party",
-                        () => leavePartyAction(party.id),
-                        "You left the Party.",
-                        "/parties",
-                      )
-                    }
-                  >
-                    {busyKey === "leave-party" ? (
-                      <Loader2
-                        className="size-3.5 animate-spin"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <LogOut className="size-3.5" aria-hidden="true" />
-                    )}
-                    Leave Party
-                  </Button>
+                  canLeave && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busyKey === "leave-party"}
+                      onClick={() =>
+                        runAction(
+                          "leave-party",
+                          () => leavePartyAction(party.id),
+                          "You left the Party.",
+                          "/parties",
+                        )
+                      }
+                    >
+                      {busyKey === "leave-party" ? (
+                        <Loader2
+                          className="size-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <LogOut className="size-3.5" aria-hidden="true" />
+                      )}
+                      Leave Party
+                    </Button>
+                  )
                 )}
 
                 {isOwner && (
                   <Button
                     type="button"
-                    variant="destructive"
+                    variant="outline"
                     size="sm"
                     disabled={busyKey === "archive-party"}
                     onClick={() =>
@@ -559,7 +632,63 @@ export function MembersManagement({
                     Archive Party
                   </Button>
                 )}
+
+                {canDeleteParty && !confirmDelete && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    Delete Party
+                  </Button>
+                )}
               </div>
+
+              {canDeleteParty && confirmDelete && (
+                <div className="space-y-3 rounded-2xl border border-[#FB7185]/40 bg-[#31151B] p-4">
+                  <p className="text-xs font-medium text-[#FDA4AF]">
+                    Permanently delete &ldquo;{party.name}&rdquo;? This removes
+                    all expenses, splits, settlements, and invites for all
+                    members and cannot be undone.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={busyKey === "delete-party"}
+                      onClick={() =>
+                        runAction(
+                          "delete-party",
+                          () => deletePartyAction(party.id),
+                          "Party permanently deleted.",
+                          "/parties",
+                        )
+                      }
+                    >
+                      {busyKey === "delete-party" ? (
+                        <Loader2
+                          className="size-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      )}
+                      Yes, delete permanently
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

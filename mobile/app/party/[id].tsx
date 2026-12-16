@@ -5,10 +5,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { format, parseISO } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,6 +19,7 @@ import {
 } from "../../src/components/party-expense-modal";
 import { SettlementModal } from "../../src/components/settlement-modal";
 import {
+  AvatarCircle,
   BadgePill,
   Card,
   FieldInput,
@@ -30,6 +32,7 @@ import {
   computePartyBalances,
 } from "../../src/lib/ledger-math";
 import {
+  canMemberLeaveParty,
   canModifyTargetMember,
   canPerformPartyAction,
   ROLE_LABELS,
@@ -49,9 +52,10 @@ import type {
   PartyRole,
   Profile,
   Settlement,
+  SettlementApproval,
 } from "../../src/types/database";
 
-type TabKey = "overview" | "expenses" | "balances" | "settlements" | "members";
+type TabKey = "ledger" | "members";
 
 interface MemberView extends MemberProfileLite {
   membership: PartyMember;
@@ -66,9 +70,10 @@ export default function PartyWorkspaceScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const partyId = String(id ?? "");
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
 
-  const [tab, setTab] = useState<TabKey>("overview");
+  const [tab, setTab] = useState<TabKey>("ledger");
   const [party, setParty] = useState<Party | null>(null);
   const [myRole, setMyRole] = useState<PartyRole>("viewer");
   const [members, setMembers] = useState<MemberView[]>([]);
@@ -79,11 +84,14 @@ export default function PartyWorkspaceScreen() {
   const [shares, setShares] = useState<ExpenseShare[]>([]);
   const [payers, setPayers] = useState<ExpensePayer[]>([]);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [approvals, setApprovals] = useState<SettlementApproval[]>([]);
+  const [respondingId, setRespondingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   // Filters / modals / UI states
   const [expSearch, setExpSearch] = useState("");
   const [showArchivedExp, setShowArchivedExp] = useState(false);
+  const [showMemberMath, setShowMemberMath] = useState(false);
   const [expandedMathUser, setExpandedMathUser] = useState<string | null>(null);
 
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -103,11 +111,16 @@ export default function PartyWorkspaceScreen() {
   const [inviteRole, setInviteRole] = useState<"member" | "viewer" | "admin">(
     "member",
   );
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [searchResults, setSearchResults] = useState<
+    Array<Pick<Profile, "id" | "username" | "display_name">>
+  >([]);
   const [foundUser, setFoundUser] = useState<Pick<
     Profile,
     "id" | "username" | "display_name"
   > | null>(null);
   const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [ownerTargetId, setOwnerTargetId] = useState<string>("");
 
   const loadWorkspace = useCallback(async () => {
     if (!user || !partyId) return;
@@ -185,19 +198,45 @@ export default function PartyWorkspaceScreen() {
     setLogs((lRes.data as PartyActivityLog[] | null) ?? []);
     const expList = (eRes.data as PartyExpense[] | null) ?? [];
     setExpenses(expList);
-    setSettlements((sRes.data as Settlement[] | null) ?? []);
+    const stList = (sRes.data as Settlement[] | null) ?? [];
+    setSettlements(stList);
 
-    if (expList.length > 0) {
-      const expIds = expList.map((e) => e.id);
-      const [shRes, pyRes] = await Promise.all([
-        supabase.from("expense_shares").select("*").in("expense_id", expIds),
-        supabase.from("expense_payers").select("*").in("expense_id", expIds),
-      ]);
-      setShares((shRes.data as ExpenseShare[] | null) ?? []);
-      setPayers((pyRes.data as ExpensePayer[] | null) ?? []);
+    const [shRes, pyRes, apRes] = await Promise.all([
+      expList.length > 0
+        ? supabase
+            .from("expense_shares")
+            .select("*")
+            .in(
+              "expense_id",
+              expList.map((e) => e.id),
+            )
+        : Promise.resolve({ data: [] as ExpenseShare[] }),
+      expList.length > 0
+        ? supabase
+            .from("expense_payers")
+            .select("*")
+            .in(
+              "expense_id",
+              expList.map((e) => e.id),
+            )
+        : Promise.resolve({ data: [] as ExpensePayer[] }),
+      stList.length > 0
+        ? supabase
+            .from("settlement_approvals")
+            .select("*")
+            .in(
+              "settlement_id",
+              stList.map((s) => s.id),
+            )
+        : Promise.resolve({ data: [] as SettlementApproval[], error: null }),
+    ]);
+
+    setShares((shRes.data as ExpenseShare[] | null) ?? []);
+    setPayers((pyRes.data as ExpensePayer[] | null) ?? []);
+    if ("error" in apRes && apRes.error) {
+      setApprovals([]);
     } else {
-      setShares([]);
-      setPayers([]);
+      setApprovals((apRes.data as SettlementApproval[] | null) ?? []);
     }
   }, [user, partyId]);
 
@@ -239,6 +278,21 @@ export default function PartyWorkspaceScreen() {
   );
   const myNet = myBalance?.netPositionPaise ?? 0;
 
+  const approvalsBySettlement = useMemo(() => {
+    const map = new Map<string, SettlementApproval[]>();
+    for (const row of approvals) {
+      const list = map.get(row.settlement_id) ?? [];
+      list.push(row);
+      map.set(row.settlement_id, list);
+    }
+    return map;
+  }, [approvals]);
+
+  const pendingSettlements = useMemo(
+    () => settlements.filter((s) => s.status === "pending"),
+    [settlements],
+  );
+
   const filteredExpenses = useMemo(() => {
     const q = expSearch.trim().toLowerCase();
     return expenses.filter((e) => {
@@ -274,6 +328,66 @@ export default function PartyWorkspaceScreen() {
     void loadWorkspace();
   }
 
+  async function respondToSettlement(settlementId: string, approve: boolean) {
+    setRespondingId(settlementId);
+    try {
+      const { error } = await supabase.rpc("respond_to_settlement", {
+        p_settlement_id: settlementId,
+        p_approve: approve,
+      });
+      if (error) {
+        const msg = error.message ?? "";
+        if (
+          msg.includes("Could not find the function") ||
+          error.code === "PGRST202"
+        ) {
+          Alert.alert(
+            "Database update required",
+            "Run migration 0009_settlement_approvals.sql in Supabase SQL Editor to enable settlement approvals.",
+          );
+        } else {
+          Alert.alert("Error", msg);
+        }
+        return;
+      }
+      await loadWorkspace();
+    } finally {
+      setRespondingId(null);
+    }
+  }
+
+  useEffect(() => {
+    const clean = normalizeUsername(inviteUsername);
+    if (clean.length < 2 || foundUser) {
+      setSearchResults([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void supabase
+        .from("profiles")
+        .select("id, username, display_name")
+        .ilike("username", `${clean}%`)
+        .order("username", { ascending: true })
+        .limit(5)
+        .then(({ data }) => {
+          if (cancelled) return;
+          const rows =
+            (data as Array<Pick<Profile, "id" | "username" | "display_name">> | null) ??
+            [];
+          setSearchResults(
+            rows.filter((r) => !members.some((m) => m.profile.id === r.id)),
+          );
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [inviteUsername, foundUser, members]);
+
   async function findUserByUsername() {
     setInviteMsg(null);
     setFoundUser(null);
@@ -283,17 +397,23 @@ export default function PartyWorkspaceScreen() {
       return;
     }
 
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id, username, display_name")
-      .eq("username", clean)
-      .maybeSingle();
+    setSearchingUsers(true);
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, username, display_name")
+        .eq("username", clean)
+        .maybeSingle();
 
-    if (error || !data) {
-      setInviteMsg(`No user found with @${clean}.`);
-      return;
+      if (error || !data) {
+        setInviteMsg(`No user found with @${clean}.`);
+        return;
+      }
+      setSearchResults([]);
+      setFoundUser(data as Pick<Profile, "id" | "username" | "display_name">);
+    } finally {
+      setSearchingUsers(false);
     }
-    setFoundUser(data as Pick<Profile, "id" | "username" | "display_name">);
   }
 
   async function sendInvite() {
@@ -392,6 +512,56 @@ export default function PartyWorkspaceScreen() {
     ]);
   }
 
+  async function toggleCoOwner(
+    targetUserId: string,
+    username: string,
+    makeOwner: boolean,
+  ) {
+    if (!party) return;
+    const { error } = await supabase.rpc("set_party_co_owner", {
+      p_party_id: party.id,
+      p_target_user_id: targetUserId,
+      p_make_owner: makeOwner,
+    });
+    if (error) {
+      Alert.alert("Error", error.message);
+      return;
+    }
+    Alert.alert(
+      "Updated",
+      makeOwner
+        ? `@${username} is now a Co-Owner.`
+        : `Changed @${username} from Co-Owner to Admin.`,
+    );
+    void loadWorkspace();
+  }
+
+  async function transferOwnership(targetUserId: string, username: string) {
+    if (!party) return;
+    Alert.alert(
+      "Transfer Ownership",
+      `Transfer ownership to @${username}? They will become an Owner and your role will change to Admin.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Transfer",
+          style: "destructive",
+          onPress: () => {
+            void supabase
+              .rpc("transfer_party_ownership", {
+                p_party_id: party.id,
+                p_new_owner_id: targetUserId,
+              })
+              .then(({ error }) => {
+                if (error) Alert.alert("Error", error.message);
+                else void loadWorkspace();
+              });
+          },
+        },
+      ],
+    );
+  }
+
   async function leaveParty() {
     if (!party || !user) return;
     Alert.alert("Leave Party", `Leave "${party.name}"?`, [
@@ -401,10 +571,7 @@ export default function PartyWorkspaceScreen() {
         style: "destructive",
         onPress: () => {
           void supabase
-            .from("party_members")
-            .update({ status: "left" })
-            .eq("party_id", party.id)
-            .eq("user_id", user.id)
+            .rpc("leave_party_member", { p_party_id: party.id })
             .then(({ error }) => {
               if (error) Alert.alert("Error", error.message);
               else router.replace("/(tabs)/parties");
@@ -439,6 +606,54 @@ export default function PartyWorkspaceScreen() {
     );
   }
 
+  async function deleteParty() {
+    if (!party) return;
+    Alert.alert(
+      "Delete Party Permanently",
+      `Delete "${party.name}" forever? All expenses, splits, settlements, and invites will be permanently removed for every member.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete Forever",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const { error } = await supabase.rpc("delete_party", {
+                p_party_id: party.id,
+              });
+              if (!error) {
+                router.replace("/(tabs)/parties");
+                return;
+              }
+              const msg = error.message ?? "";
+              const isMissingFn =
+                error.code === "PGRST202" ||
+                msg.includes("Could not find the function") ||
+                msg.includes("delete_party");
+              if (isMissingFn) {
+                const { data: deletedRows, error: delErr } = await supabase
+                  .from("parties")
+                  .delete()
+                  .eq("id", party.id)
+                  .select("id");
+                if (!delErr && deletedRows && deletedRows.length > 0) {
+                  router.replace("/(tabs)/parties");
+                  return;
+                }
+                Alert.alert(
+                  "Database update needed",
+                  "Please run supabase/migrations/0008_party_delete_multi_owner.sql in your Supabase SQL Editor to enable Party deletion on mobile.",
+                );
+                return;
+              }
+              Alert.alert("Error", msg);
+            })();
+          },
+        },
+      ],
+    );
+  }
+
   if (!party || !user) {
     return (
       <SafeAreaView style={styles.safe}>
@@ -453,6 +668,17 @@ export default function PartyWorkspaceScreen() {
   const canSettle = canPerformPartyAction(party, myRole, "record_settlement");
   const canInvite = canPerformPartyAction(party, myRole, "invite_members");
   const isOwner = myRole === "owner";
+  const canDeleteParty = canPerformPartyAction(party, myRole, "delete_party");
+  const activeOwnerCount = members.filter(
+    (m) => m.membership.role === "owner",
+  ).length;
+  const canLeave = canMemberLeaveParty(party, myRole, activeOwnerCount);
+  const nonOwnerMembers = members.filter(
+    (m) => m.profile.id !== user.id && m.membership.role !== "owner",
+  );
+  const selectedOwnershipTarget =
+    nonOwnerMembers.find((m) => m.profile.id === ownerTargetId) ??
+    nonOwnerMembers[0];
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -480,7 +706,7 @@ export default function PartyWorkspaceScreen() {
         </Text>
       </View>
 
-      {/* Segmented Tabs */}
+      {/* Simplified 2-Tab Navigation */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -489,11 +715,8 @@ export default function PartyWorkspaceScreen() {
       >
         {(
           [
-            ["overview", "Overview"],
-            ["expenses", "Expenses"],
-            ["balances", "Balances"],
-            ["settlements", "Settlements"],
-            ["members", `Members (${members.length})`],
+            ["ledger", "Splits & Settle"],
+            ["members", `People (${members.length})`],
           ] as Array<[TabKey, string]>
         ).map(([k, label]) => {
           const active = tab === k;
@@ -514,7 +737,12 @@ export default function PartyWorkspaceScreen() {
       </ScrollView>
 
       <ScrollView
-        contentContainerStyle={styles.body}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.body,
+          { paddingBottom: Math.max(insets.bottom, 24) + 16 },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -523,49 +751,82 @@ export default function PartyWorkspaceScreen() {
           />
         }
       >
-        {/* OVERVIEW */}
-        {tab === "overview" && (
-          <View style={{ gap: 12 }}>
-            <Card style={{ borderColor: "rgba(53,125,57,0.45)", gap: 6 }}>
-              <Text style={styles.kpiLabel}>YOUR NET POSITION</Text>
-              <MoneyText
-                paise={myNet}
-                tone={myNet > 0 ? "owed" : myNet < 0 ? "owe" : "settled"}
-                showSign
-                style={{ fontSize: 28 }}
-              />
-              <Text style={styles.mutedText}>
-                {myNet > 0
-                  ? "Owed to you across this Party."
-                  : myNet < 0
-                    ? "You owe this net amount."
-                    : "All squared up."}
+        {/* UNIFIED LEDGER: EVERYTHING ON ONE PAGE */}
+        {tab === "ledger" && (
+          <View style={{ gap: 16 }}>
+            {/* Hero Summary */}
+            <Card variant="cream" style={{ gap: 12, padding: 20 }}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.creamKpiLabel}>
+                  YOUR SHARE IN THIS PARTY
+                </Text>
+                <BadgePill
+                  label={
+                    myNet > 0
+                      ? "Owed to you"
+                      : myNet < 0
+                        ? "You owe"
+                        : "All settled up"
+                  }
+                  tone="dark"
+                />
+              </View>
+              <Text
+                style={{
+                  color:
+                    myNet > 0
+                      ? "#15803D"
+                      : myNet < 0
+                        ? "#BE123C"
+                        : colors.creamText,
+                  fontSize: 34,
+                  fontWeight: "900",
+                  letterSpacing: -0.9,
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {formatPaise(myNet, { showSign: true })}
               </Text>
+              <Text style={{ color: colors.creamMuted, fontSize: 12 }}>
+                {myNet > 0
+                  ? `Friends owe you ${formatPaise(myNet)} after confirmed splits.`
+                  : myNet < 0
+                    ? `You owe ${formatPaise(Math.abs(myNet))} in this group.`
+                    : "Nobody owes anything in this group right now."}
+              </Text>
+              <View style={styles.creamFooterBar}>
+                <Text style={styles.creamFooterLabel}>TOTAL GROUP SPENDING</Text>
+                <Text
+                  style={{
+                    color: colors.creamText,
+                    fontSize: 15,
+                    fontWeight: "800",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {formatPaise(ledger.totalSpendingPaise)}
+                </Text>
+              </View>
             </Card>
 
-            <Card style={{ gap: 6 }}>
-              <Text style={styles.kpiLabel}>TOTAL PARTY SPENDING</Text>
-              <MoneyText
-                paise={ledger.totalSpendingPaise}
-                style={{ fontSize: 24 }}
-              />
-            </Card>
-
-            <View style={{ flexDirection: "row", gap: 10 }}>
+            {/* Primary Action Buttons */}
+            <View style={{ flexDirection: "row", gap: 8 }}>
               {canAddExpense && (
                 <PrimaryButton
-                  title="+ Add expense"
+                  title="Add Expense"
+                  icon="add-circle-outline"
                   onPress={() => {
                     setEditingExpense(undefined);
                     setExpenseModalOpen(true);
                   }}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1.2 }}
                 />
               )}
               {canSettle && (
                 <PrimaryButton
-                  title="Record settle"
-                  variant="cream"
+                  title="Settle Up"
+                  icon="checkmark-done-outline"
+                  variant="outline"
                   onPress={() => {
                     setSettlementDefaults({});
                     setSettlementModalOpen(true);
@@ -573,163 +834,158 @@ export default function PartyWorkspaceScreen() {
                   style={{ flex: 1 }}
                 />
               )}
+              {canInvite && (
+                <PrimaryButton
+                  title="Invite"
+                  icon="person-add-outline"
+                  variant="outline"
+                  onPress={() => setTab("members")}
+                  style={{ paddingHorizontal: 12 }}
+                />
+              )}
             </View>
 
-            <Card style={{ gap: 10 }}>
-              <Text style={styles.sectionTitle}>Recent Activity</Text>
-              {logs.length === 0 ? (
-                <Text style={styles.mutedText}>No activity logged yet.</Text>
-              ) : (
-                logs.map((l) => (
-                  <View key={l.id} style={styles.logItem}>
-                    <Text style={styles.logAction}>
-                      {l.action.replace(".", " · ")}
-                    </Text>
-                    <Text style={styles.mutedSmall}>
-                      {format(parseISO(l.created_at), "dd MMM, HH:mm")}
-                    </Text>
-                  </View>
-                ))
-              )}
-            </Card>
-          </View>
-        )}
-
-        {/* EXPENSES */}
-        {tab === "expenses" && (
-          <View style={{ gap: 12 }}>
-            {canAddExpense && (
-              <PrimaryButton
-                title="+ Add shared expense"
-                onPress={() => {
-                  setEditingExpense(undefined);
-                  setExpenseModalOpen(true);
+            {/* Pending Settlement Approvals */}
+            {pendingSettlements.length > 0 && (
+              <Card
+                style={{
+                  gap: 12,
+                  borderColor: "rgba(251,191,36,0.45)",
+                  backgroundColor: "#14180F",
                 }}
-              />
-            )}
-
-            <Card style={{ gap: 10 }}>
-              <FieldInput
-                placeholder="Search expense title or notes..."
-                value={expSearch}
-                onChangeText={setExpSearch}
-              />
-              <TouchableOpacity
-                onPress={() => setShowArchivedExp((s) => !s)}
-                style={[
-                  styles.smallPill,
-                  showArchivedExp ? styles.smallPillActive : null,
-                ]}
               >
-                <Text
-                  style={[
-                    styles.smallPillText,
-                    showArchivedExp ? styles.smallPillTextActive : null,
-                  ]}
-                >
-                  {showArchivedExp ? "Showing archived" : "Show archived"}
-                </Text>
-              </TouchableOpacity>
-            </Card>
+                <View style={{ gap: 4 }}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.sectionTitle}>
+                      Settlements Waiting for Approval (
+                      {pendingSettlements.length})
+                    </Text>
+                    <BadgePill label="Pending" tone="muted" />
+                  </View>
+                  <Text style={styles.mutedSmall}>
+                    Balances stay unchanged until all split members confirm.
+                  </Text>
+                </View>
 
-            {filteredExpenses.length === 0 ? (
-              <Card>
-                <Text style={styles.mutedText}>No expenses found.</Text>
-              </Card>
-            ) : (
-              filteredExpenses.map((exp) => {
-                const expShares = shares.filter((s) => s.expense_id === exp.id);
-                const expPayers = payers.filter((p) => p.expense_id === exp.id);
-                const myShare = expShares.find((s) => s.user_id === user.id);
-                const paidSummary =
-                  expPayers.length > 1
-                    ? expPayers
-                        .map(
-                          (p) =>
-                            `@${memberMap.get(p.user_id)?.username ?? "member"} (${formatPaise(p.paid_paise)})`,
-                        )
-                        .join(" + ")
-                    : `@${memberMap.get(exp.payer_id)?.username ?? "member"}`;
+                {pendingSettlements.map((st) => {
+                  const stApprovals = approvalsBySettlement.get(st.id) ?? [];
+                  const myApproval = stApprovals.find(
+                    (a) => a.user_id === user.id,
+                  );
+                  const canRespond = myApproval?.decision === "pending";
+                  const busy = respondingId === st.id;
 
-                const canEdit =
-                  exp.created_by === user.id
-                    ? canPerformPartyAction(party, myRole, "edit_own_expense")
-                    : canPerformPartyAction(party, myRole, "edit_other_expense");
-
-                return (
-                  <Card
-                    key={exp.id}
-                    style={{ opacity: exp.archived_at ? 0.6 : 1, gap: 10 }}
-                  >
-                    <View style={styles.rowBetween}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={styles.itemTitle}>{exp.title}</Text>
-                        <Text style={styles.mutedSmall}>
-                          Paid by {paidSummary} ·{" "}
-                          {format(parseISO(exp.occurred_at), "dd MMM yyyy")}
-                        </Text>
-                      </View>
-                      <View style={{ alignItems: "flex-end" }}>
-                        <MoneyText
-                          paise={exp.total_paise}
-                          style={{ fontSize: 16 }}
-                        />
-                        <Text style={styles.mutedSmall}>
-                          Yours:{" "}
-                          {myShare ? formatPaise(myShare.share_paise) : "₹0.00"}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.shareWrap}>
-                      {expShares.map((s) => (
-                        <View key={s.id} style={styles.shareChip}>
-                          <Text style={styles.shareChipText}>
-                            @{memberMap.get(s.user_id)?.username ?? "member"}{" "}
+                  return (
+                    <View
+                      key={st.id}
+                      style={[
+                        styles.mathBox,
+                        { borderColor: "rgba(251,191,36,0.3)", gap: 10 },
+                      ]}
+                    >
+                      <View style={styles.rowBetween}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.itemTitle}>
+                            @{memberMap.get(st.payer_id)?.username ?? "member"}{" "}
                             <Text style={{ color: colors.accent }}>
-                              {formatPaise(s.share_paise)}
-                            </Text>
+                              wants to settle with
+                            </Text>{" "}
+                            @{memberMap.get(st.receiver_id)?.username ?? "member"}
+                          </Text>
+                          <Text style={styles.mutedSmall}>
+                            {format(parseISO(st.settled_at), "dd MMM yyyy")}
+                            {st.note ? ` · ${st.note}` : ""}
                           </Text>
                         </View>
-                      ))}
-                    </View>
-
-                    {canEdit && (
-                      <View style={styles.actionRow}>
-                        <TouchableOpacity
-                          onPress={() => {
-                            setEditingExpense(exp);
-                            setExpenseModalOpen(true);
-                          }}
-                          style={styles.actionChip}
-                        >
-                          <Text style={styles.actionChipText}>Edit</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => void toggleArchiveExpense(exp)}
-                          style={styles.actionChip}
-                        >
-                          <Text style={styles.actionChipText}>
-                            {exp.archived_at ? "Restore" : "Archive"}
-                          </Text>
-                        </TouchableOpacity>
+                        <MoneyText paise={st.amount_paise} tone="neutral" />
                       </View>
-                    )}
-                  </Card>
-                );
-              })
-            )}
-          </View>
-        )}
 
-        {/* BALANCES */}
-        {tab === "balances" && (
-          <View style={{ gap: 12 }}>
+                      {stApprovals.length > 0 && (
+                        <View style={styles.shareWrap}>
+                          {stApprovals.map((ap) => {
+                            const uname =
+                              memberMap.get(ap.user_id)?.username ?? "member";
+                            const mark =
+                              ap.decision === "approved"
+                                ? "✓ Approved"
+                                : ap.decision === "rejected"
+                                  ? "✕ Declined"
+                                  : "⏳ Waiting";
+                            return (
+                              <View
+                                key={ap.id}
+                                style={[
+                                  styles.shareChip,
+                                  ap.decision === "approved"
+                                    ? {
+                                        borderColor: "rgba(52,211,153,0.45)",
+                                      }
+                                    : ap.decision === "rejected"
+                                      ? {
+                                          borderColor: "rgba(251,113,133,0.45)",
+                                        }
+                                      : null,
+                                ]}
+                              >
+                                <Text style={styles.shareChipText}>
+                                  @{uname} · {mark}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+
+                      {canRespond ? (
+                        <View style={{ flexDirection: "row", gap: 8 }}>
+                          <PrimaryButton
+                            title={busy ? "Saving..." : "Approve"}
+                            icon="checkmark-outline"
+                            disabled={busy}
+                            onPress={() =>
+                              void respondToSettlement(st.id, true)
+                            }
+                            style={{ flex: 1, minHeight: 38 }}
+                          />
+                          <PrimaryButton
+                            title="Decline"
+                            icon="close-outline"
+                            variant="outline"
+                            disabled={busy}
+                            onPress={() =>
+                              void respondToSettlement(st.id, false)
+                            }
+                            style={{
+                              flex: 1,
+                              minHeight: 38,
+                              borderColor: "rgba(251,113,133,0.45)",
+                            }}
+                          />
+                        </View>
+                      ) : (
+                        <Text style={styles.mutedSmall}>
+                          {myApproval?.decision === "approved"
+                            ? "You approved this. Waiting on other split members."
+                            : "Waiting for required split members to confirm."}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })}
+              </Card>
+            )}
+
+            {/* Who Owes Whom */}
             <Card style={{ gap: 10 }}>
-              <Text style={styles.sectionTitle}>Who Owes Whom</Text>
+              <View style={{ gap: 2 }}>
+                <Text style={styles.sectionTitle}>Who Owes Whom</Text>
+                <Text style={styles.mutedSmall}>
+                  Tap Settle up to send a repayment for member approval.
+                </Text>
+              </View>
               {ledger.transfers.length === 0 ? (
                 <Text style={styles.mutedText}>
-                  Everyone is settled! No repayments needed.
+                  Everyone is settled! No repayments needed right now.
                 </Text>
               ) : (
                 ledger.transfers.map((tr) => {
@@ -779,93 +1035,177 @@ export default function PartyWorkspaceScreen() {
               )}
             </Card>
 
+            {/* Shared Expenses */}
             <Card style={{ gap: 10 }}>
-              <Text style={styles.sectionTitle}>Inspect Member Math</Text>
-              {members.map(({ profile }) => {
-                const exp = buildMemberBalanceExplanation(
-                  profile.id,
-                  expenses,
-                  shares,
-                  payers,
-                  settlements,
-                );
-                const open = expandedMathUser === profile.id;
-                const net = exp.summary.netPositionPaise;
-                return (
-                  <View key={profile.id} style={styles.mathBox}>
-                    <TouchableOpacity
-                      onPress={() =>
-                        setExpandedMathUser(open ? null : profile.id)
-                      }
-                      style={styles.rowBetween}
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>
+                  Shared Expenses ({filteredExpenses.length})
+                </Text>
+                {canAddExpense && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setEditingExpense(undefined);
+                      setExpenseModalOpen(true);
+                    }}
+                    style={styles.smallPillActive}
+                  >
+                    <Text
+                      style={[
+                        styles.smallPillText,
+                        styles.smallPillTextActive,
+                        { paddingHorizontal: 8, paddingVertical: 4 },
+                      ]}
                     >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.itemTitle}>
-                          {profile.display_name} (@{profile.username})
-                        </Text>
-                        <Text style={styles.mutedSmall}>
-                          Paid {formatPaise(exp.summary.paidPaise)} · Share{" "}
-                          {formatPaise(exp.summary.sharePaise)}
-                        </Text>
-                      </View>
-                      <MoneyText
-                        paise={net}
-                        tone={net > 0 ? "owed" : net < 0 ? "owe" : "settled"}
-                        showSign
-                      />
-                    </TouchableOpacity>
+                      + Add
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
 
-                    {open && (
-                      <View style={styles.mathDetails}>
-                        <Text style={styles.mutedSmall}>
-                          Expenses ({exp.expenseLines.length}) · Settlements (
-                          {exp.settlementLines.length})
-                        </Text>
-                        {exp.expenseLines.map((line) => (
-                          <View key={line.expenseId} style={styles.rowBetween}>
-                            <Text style={styles.mutedSmall} numberOfLines={1}>
-                              {line.title}
+              <FieldInput
+                placeholder="Search expense title or notes..."
+                value={expSearch}
+                onChangeText={setExpSearch}
+              />
+              <TouchableOpacity
+                onPress={() => setShowArchivedExp((s) => !s)}
+                style={[
+                  styles.smallPill,
+                  showArchivedExp ? styles.smallPillActive : null,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.smallPillText,
+                    showArchivedExp ? styles.smallPillTextActive : null,
+                  ]}
+                >
+                  {showArchivedExp ? "Showing archived" : "Show archived"}
+                </Text>
+              </TouchableOpacity>
+
+              {filteredExpenses.length === 0 ? (
+                <Text style={styles.mutedText}>
+                  No expenses yet. Tap Add Expense to split your first bill!
+                </Text>
+              ) : (
+                filteredExpenses.map((exp) => {
+                  const expShares = shares.filter(
+                    (s) => s.expense_id === exp.id,
+                  );
+                  const expPayers = payers.filter(
+                    (p) => p.expense_id === exp.id,
+                  );
+                  const myShare = expShares.find(
+                    (s) => s.user_id === user.id,
+                  );
+                  const paidSummary =
+                    expPayers.length > 1
+                      ? expPayers
+                          .map(
+                            (p) =>
+                              `@${memberMap.get(p.user_id)?.username ?? "member"} (${formatPaise(p.paid_paise)})`,
+                          )
+                          .join(" + ")
+                      : `@${memberMap.get(exp.payer_id)?.username ?? "member"}`;
+
+                  const canEdit =
+                    exp.created_by === user.id
+                      ? canPerformPartyAction(party, myRole, "edit_own_expense")
+                      : canPerformPartyAction(
+                          party,
+                          myRole,
+                          "edit_other_expense",
+                        );
+
+                  return (
+                    <View
+                      key={exp.id}
+                      style={[
+                        styles.mathBox,
+                        { opacity: exp.archived_at ? 0.6 : 1, gap: 10 },
+                      ]}
+                    >
+                      <View style={styles.rowBetween}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={styles.itemTitle}>{exp.title}</Text>
+                          <Text style={styles.mutedSmall}>
+                            Paid by {paidSummary} ·{" "}
+                            {format(parseISO(exp.occurred_at), "dd MMM yyyy")}
+                          </Text>
+                        </View>
+                        <View style={{ alignItems: "flex-end" }}>
+                          <MoneyText
+                            paise={exp.total_paise}
+                            style={{ fontSize: 16 }}
+                          />
+                          <Text style={styles.mutedSmall}>
+                            Yours:{" "}
+                            {myShare
+                              ? formatPaise(myShare.share_paise)
+                              : "₹0.00"}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.shareWrap}>
+                        {expShares.map((s) => (
+                          <View key={s.id} style={styles.shareChip}>
+                            <Text style={styles.shareChipText}>
+                              @{memberMap.get(s.user_id)?.username ?? "member"}{" "}
+                              <Text style={{ color: colors.accent }}>
+                                {formatPaise(s.share_paise)}
+                              </Text>
                             </Text>
-                            <MoneyText
-                              paise={line.netImpactPaise}
-                              tone={
-                                line.netImpactPaise > 0
-                                  ? "owed"
-                                  : line.netImpactPaise < 0
-                                    ? "owe"
-                                    : "settled"
-                              }
-                              showSign
-                              style={{ fontSize: 12 }}
-                            />
                           </View>
                         ))}
                       </View>
-                    )}
-                  </View>
-                );
-              })}
+
+                      {canEdit && (
+                        <View style={styles.actionRow}>
+                          <TouchableOpacity
+                            onPress={() => {
+                              setEditingExpense(exp);
+                              setExpenseModalOpen(true);
+                            }}
+                            style={styles.actionChip}
+                          >
+                            <Text style={styles.actionChipText}>Edit</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => void toggleArchiveExpense(exp)}
+                            style={styles.actionChip}
+                          >
+                            <Text style={styles.actionChipText}>
+                              {exp.archived_at ? "Restore" : "Archive"}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })
+              )}
             </Card>
-          </View>
-        )}
 
-        {/* SETTLEMENTS */}
-        {tab === "settlements" && (
-          <View style={{ gap: 12 }}>
-            {canSettle && (
-              <PrimaryButton
-                title="Record manual settlement"
-                onPress={() => {
-                  setSettlementDefaults({});
-                  setSettlementModalOpen(true);
-                }}
-              />
-            )}
-
+            {/* Settlement History */}
             <Card style={{ gap: 10 }}>
-              <Text style={styles.sectionTitle}>
-                Settlement History ({settlements.length})
-              </Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>
+                  Settlement History ({settlements.length})
+                </Text>
+                {canSettle && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSettlementDefaults({});
+                      setSettlementModalOpen(true);
+                    }}
+                    style={styles.smallPill}
+                  >
+                    <Text style={styles.smallPillText}>+ Record</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
               {settlements.length === 0 ? (
                 <Text style={styles.mutedText}>
                   No settlements recorded yet.
@@ -873,8 +1213,11 @@ export default function PartyWorkspaceScreen() {
               ) : (
                 settlements.map((st) => {
                   const isRev = st.status === "reversed";
+                  const isRej = st.status === "rejected";
+                  const isPending = st.status === "pending";
                   const canRev =
                     !isRev &&
+                    !isRej &&
                     party.status === "active" &&
                     (isOwner ||
                       (myRole === "admin" &&
@@ -882,12 +1225,22 @@ export default function PartyWorkspaceScreen() {
                           party.admin_can_edit_any_expense)) ||
                       (myRole === "member" && st.created_by === user.id));
 
+                  const statusLabel = isPending
+                    ? "Pending approval"
+                    : isRej
+                      ? "Declined"
+                      : isRev
+                        ? "Reversed"
+                        : st.status === "confirmed"
+                          ? "Confirmed"
+                          : "Manual";
+
                   return (
                     <View
                       key={st.id}
                       style={[
                         styles.transferRow,
-                        { opacity: isRev ? 0.55 : 1 },
+                        { opacity: isRev || isRej ? 0.55 : 1 },
                       ]}
                     >
                       <View style={{ flex: 1 }}>
@@ -897,15 +1250,17 @@ export default function PartyWorkspaceScreen() {
                           {memberMap.get(st.receiver_id)?.username ?? "member"}
                         </Text>
                         <Text style={styles.mutedSmall}>
-                          {format(parseISO(st.settled_at), "dd MMM yyyy")}
-                          {isRev ? " · Reversed" : " · Manual"}
+                          {format(parseISO(st.settled_at), "dd MMM yyyy")} ·{" "}
+                          {statusLabel}
                           {st.note ? ` · ${st.note}` : ""}
                         </Text>
                       </View>
                       <View style={{ alignItems: "flex-end", gap: 4 }}>
                         <MoneyText
                           paise={st.amount_paise}
-                          tone={isRev ? "neutral" : "settled"}
+                          tone={
+                            isRev || isRej || isPending ? "neutral" : "settled"
+                          }
                         />
                         {canRev && (
                           <TouchableOpacity
@@ -918,7 +1273,7 @@ export default function PartyWorkspaceScreen() {
                                 fontWeight: "700",
                               }}
                             >
-                              Reverse
+                              {isPending ? "Cancel" : "Reverse"}
                             </Text>
                           </TouchableOpacity>
                         )}
@@ -928,34 +1283,204 @@ export default function PartyWorkspaceScreen() {
                 })
               )}
             </Card>
+
+            {/* Collapsible Member Math */}
+            <Card style={{ gap: 10 }}>
+              <TouchableOpacity
+                onPress={() => setShowMemberMath((v) => !v)}
+                style={styles.rowBetween}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>
+                    Member Balance Breakdown
+                  </Text>
+                  <Text style={styles.mutedSmall}>
+                    {showMemberMath
+                      ? "Tap to hide individual calculations"
+                      : "Tap to see who paid and owes what"}
+                  </Text>
+                </View>
+                <Ionicons
+                  name={showMemberMath ? "chevron-up" : "chevron-down"}
+                  size={18}
+                  color={colors.textMuted}
+                />
+              </TouchableOpacity>
+
+              {showMemberMath &&
+                members.map(({ profile }) => {
+                  const exp = buildMemberBalanceExplanation(
+                    profile.id,
+                    expenses,
+                    shares,
+                    payers,
+                    settlements,
+                  );
+                  const open = expandedMathUser === profile.id;
+                  const net = exp.summary.netPositionPaise;
+                  return (
+                    <View key={profile.id} style={styles.mathBox}>
+                      <TouchableOpacity
+                        onPress={() =>
+                          setExpandedMathUser(open ? null : profile.id)
+                        }
+                        style={styles.rowBetween}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.itemTitle}>
+                            {profile.display_name} (@{profile.username})
+                          </Text>
+                          <Text style={styles.mutedSmall}>
+                            Paid {formatPaise(exp.summary.paidPaise)} · Share{" "}
+                            {formatPaise(exp.summary.sharePaise)}
+                          </Text>
+                        </View>
+                        <MoneyText
+                          paise={net}
+                          tone={net > 0 ? "owed" : net < 0 ? "owe" : "settled"}
+                          showSign
+                        />
+                      </TouchableOpacity>
+
+                      {open && (
+                        <View style={styles.mathDetails}>
+                          <Text style={styles.mutedSmall}>
+                            Expenses ({exp.expenseLines.length}) · Settlements (
+                            {exp.settlementLines.length})
+                          </Text>
+                          {exp.expenseLines.map((line) => (
+                            <View
+                              key={line.expenseId}
+                              style={styles.rowBetween}
+                            >
+                              <Text style={styles.mutedSmall} numberOfLines={1}>
+                                {line.title}
+                              </Text>
+                              <MoneyText
+                                paise={line.netImpactPaise}
+                                tone={
+                                  line.netImpactPaise > 0
+                                    ? "owed"
+                                    : line.netImpactPaise < 0
+                                      ? "owe"
+                                      : "settled"
+                                }
+                                showSign
+                                style={{ fontSize: 12 }}
+                              />
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+            </Card>
+
+            {/* Recent Activity */}
+            <Card style={{ gap: 12 }}>
+              <Text style={styles.sectionTitle}>Recent Activity</Text>
+              {logs.length === 0 ? (
+                <Text style={styles.mutedText}>No activity logged yet.</Text>
+              ) : (
+                logs.slice(0, 6).map((l) => (
+                  <View key={l.id} style={styles.logItem}>
+                    <Text style={styles.logAction}>
+                      {l.action.replace(".", " · ")}
+                    </Text>
+                    <Text style={styles.mutedSmall}>
+                      {format(parseISO(l.created_at), "dd MMM, HH:mm")}
+                    </Text>
+                  </View>
+                ))
+              )}
+            </Card>
           </View>
         )}
 
         {/* MEMBERS */}
         {tab === "members" && (
-          <View style={{ gap: 12 }}>
+          <View style={{ gap: 14 }}>
             {canInvite && (
-              <Card style={{ gap: 10 }}>
+              <Card style={{ gap: 12 }}>
                 <Text style={styles.sectionTitle}>Invite by @username</Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <FieldInput
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="jade_01"
-                    value={inviteUsername}
-                    onChangeText={(txt) => {
-                      setInviteUsername(normalizeUsername(txt));
-                      setFoundUser(null);
-                      setInviteMsg(null);
-                    }}
-                    style={{ flex: 1 }}
-                  />
+                <View style={styles.inviteSearchRow}>
+                  <View style={styles.inviteInputBox}>
+                    <Text style={styles.atPrefix}>@</Text>
+                    <TextInput
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholder="username (e.g. jade_01)"
+                      placeholderTextColor={colors.textMuted}
+                      value={inviteUsername}
+                      onChangeText={(txt) => {
+                        setInviteUsername(normalizeUsername(txt));
+                        setFoundUser(null);
+                        setInviteMsg(null);
+                      }}
+                      onSubmitEditing={() => void findUserByUsername()}
+                      returnKeyType="search"
+                      style={styles.inviteInput}
+                    />
+                    {inviteUsername.length > 0 ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          setInviteUsername("");
+                          setFoundUser(null);
+                          setSearchResults([]);
+                          setInviteMsg(null);
+                        }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Ionicons
+                          name="close-circle"
+                          size={18}
+                          color={colors.textMuted}
+                        />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
                   <PrimaryButton
                     title="Find"
                     variant="cream"
+                    loading={searchingUsers}
                     onPress={() => void findUserByUsername()}
+                    style={{ minHeight: 46, paddingHorizontal: 16 }}
                   />
                 </View>
+
+                {searchResults.length > 0 && !foundUser && (
+                  <View style={styles.suggestList}>
+                    {searchResults.map((candidate) => (
+                      <TouchableOpacity
+                        key={candidate.id}
+                        activeOpacity={0.75}
+                        onPress={() => {
+                          setFoundUser(candidate);
+                          setInviteUsername(candidate.username);
+                          setSearchResults([]);
+                          setInviteMsg(null);
+                        }}
+                        style={styles.suggestRow}
+                      >
+                        <AvatarCircle
+                          label={candidate.display_name || candidate.username}
+                          size={32}
+                          tone="emerald"
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.itemTitle} numberOfLines={1}>
+                            {candidate.display_name}
+                          </Text>
+                          <Text style={styles.mutedSmall}>
+                            @{candidate.username}
+                          </Text>
+                        </View>
+                        <Text style={styles.selectText}>Select</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
 
                 {inviteMsg ? (
                   <Text style={styles.mutedSmall}>{inviteMsg}</Text>
@@ -963,9 +1488,17 @@ export default function PartyWorkspaceScreen() {
 
                 {foundUser && (
                   <View style={styles.foundBox}>
-                    <Text style={styles.itemTitle}>
-                      {foundUser.display_name} (@{foundUser.username})
-                    </Text>
+                    <View style={styles.rowBetween}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.itemTitle}>
+                          {foundUser.display_name}
+                        </Text>
+                        <Text style={styles.mutedSmall}>
+                          @{foundUser.username}
+                        </Text>
+                      </View>
+                      <BadgePill label="Identity verified" tone="settled" />
+                    </View>
                     <View style={styles.shareWrap}>
                       {(["member", "viewer", "admin"] as const).map((r) => (
                         <TouchableOpacity
@@ -998,11 +1531,12 @@ export default function PartyWorkspaceScreen() {
               </Card>
             )}
 
-            <Card style={{ gap: 10 }}>
+            <Card style={{ gap: 12 }}>
               <Text style={styles.sectionTitle}>
                 Active Members ({members.length})
               </Text>
               {members.map(({ membership, profile }) => {
+                const isSelf = profile.id === user.id;
                 const canMod = canModifyTargetMember(
                   party,
                   myRole,
@@ -1010,18 +1544,44 @@ export default function PartyWorkspaceScreen() {
                   membership.role,
                   profile.id,
                 );
+                const canPromoteCoOwner =
+                  isOwner &&
+                  party.status === "active" &&
+                  !isSelf &&
+                  membership.role !== "owner";
+                const canDemoteCoOwner =
+                  isOwner &&
+                  party.status === "active" &&
+                  !isSelf &&
+                  membership.role === "owner" &&
+                  activeOwnerCount > 1;
+
                 return (
-                  <View key={membership.id} style={styles.transferRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.itemTitle}>
-                        {profile.display_name}
-                        {profile.id === user.id ? " (You)" : ""}
-                      </Text>
-                      <Text style={styles.mutedSmall}>@{profile.username}</Text>
+                  <View key={membership.id} style={styles.memberBlock}>
+                    <View style={styles.memberRowTop}>
+                      <AvatarCircle
+                        label={profile.display_name || profile.username}
+                        size={38}
+                        tone={membership.role === "owner" ? "cream" : "emerald"}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.itemTitle}>
+                          {profile.display_name}
+                          {isSelf ? " (You)" : ""}
+                        </Text>
+                        <Text style={styles.mutedSmall}>
+                          @{profile.username}
+                        </Text>
+                      </View>
+                      <BadgePill
+                        label={ROLE_LABELS[membership.role]}
+                        tone={membership.role === "owner" ? "settled" : "muted"}
+                      />
                     </View>
-                    <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                      {canMod ? (
-                        <>
+
+                    {(canMod || canPromoteCoOwner || canDemoteCoOwner) && (
+                      <View style={styles.memberActionsRow}>
+                        {canMod && (
                           <TouchableOpacity
                             onPress={() =>
                               void cycleRole(profile.id, membership.role)
@@ -1029,32 +1589,158 @@ export default function PartyWorkspaceScreen() {
                             style={styles.smallPill}
                           >
                             <Text style={styles.smallPillText}>
-                              {ROLE_LABELS[membership.role]} ↻
+                              Role: {ROLE_LABELS[membership.role]} ↻
                             </Text>
                           </TouchableOpacity>
+                        )}
+                        {canPromoteCoOwner && (
+                          <TouchableOpacity
+                            onPress={() =>
+                              void toggleCoOwner(
+                                profile.id,
+                                profile.username,
+                                true,
+                              )
+                            }
+                            style={styles.ownerChip}
+                          >
+                            <Ionicons
+                              name="ribbon-outline"
+                              size={12}
+                              color={colors.accent}
+                            />
+                            <Text style={styles.ownerChipText}>+ Co-Owner</Text>
+                          </TouchableOpacity>
+                        )}
+                        {canDemoteCoOwner && (
+                          <TouchableOpacity
+                            onPress={() =>
+                              void toggleCoOwner(
+                                profile.id,
+                                profile.username,
+                                false,
+                              )
+                            }
+                            style={styles.smallPill}
+                          >
+                            <Text style={styles.smallPillText}>
+                              Make Admin
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                        {canMod && (
                           <TouchableOpacity
                             onPress={() =>
                               void removeMember(profile.id, profile.username)
                             }
+                            style={styles.removeChip}
                           >
                             <Ionicons
                               name="person-remove-outline"
-                              size={18}
+                              size={13}
                               color={colors.expense}
                             />
+                            <Text
+                              style={[
+                                styles.smallPillText,
+                                { color: colors.expense },
+                              ]}
+                            >
+                              Remove
+                            </Text>
                           </TouchableOpacity>
-                        </>
-                      ) : (
-                        <BadgePill
-                          label={ROLE_LABELS[membership.role]}
-                          tone="settled"
-                        />
-                      )}
-                    </View>
+                        )}
+                      </View>
+                    )}
                   </View>
                 );
               })}
             </Card>
+
+            {isOwner && party.status === "active" && (
+              <Card style={{ gap: 12 }}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>Ownership</Text>
+                  <BadgePill
+                    label={`${activeOwnerCount} ${
+                      activeOwnerCount === 1 ? "owner" : "owners"
+                    }`}
+                    tone="settled"
+                  />
+                </View>
+                <Text style={styles.mutedSmall}>
+                  Add multiple Co-Owners so trusted friends share full control, or
+                  transfer your ownership to another member (you become Admin).
+                </Text>
+
+                {nonOwnerMembers.length === 0 ? (
+                  <Text style={styles.mutedSmall}>
+                    Invite and onboard another non-owner member first to add a
+                    Co-Owner or transfer ownership.
+                  </Text>
+                ) : (
+                  <>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.shareWrap}
+                    >
+                      {nonOwnerMembers.map(({ profile }) => {
+                        const active =
+                          selectedOwnershipTarget?.profile.id === profile.id;
+                        return (
+                          <TouchableOpacity
+                            key={profile.id}
+                            onPress={() => setOwnerTargetId(profile.id)}
+                            style={[
+                              styles.smallPill,
+                              active ? styles.smallPillActive : null,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.smallPillText,
+                                active ? styles.smallPillTextActive : null,
+                              ]}
+                            >
+                              @{profile.username}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+
+                    {selectedOwnershipTarget && (
+                      <View style={{ flexDirection: "row", gap: 10 }}>
+                        <PrimaryButton
+                          title="Add Co-Owner"
+                          variant="cream"
+                          onPress={() =>
+                            void toggleCoOwner(
+                              selectedOwnershipTarget.profile.id,
+                              selectedOwnershipTarget.profile.username,
+                              true,
+                            )
+                          }
+                          style={{ flex: 1, minHeight: 42, paddingVertical: 8 }}
+                        />
+                        <PrimaryButton
+                          title="Transfer Owner"
+                          variant="outline"
+                          onPress={() =>
+                            void transferOwnership(
+                              selectedOwnershipTarget.profile.id,
+                              selectedOwnershipTarget.profile.username,
+                            )
+                          }
+                          style={{ flex: 1, minHeight: 42, paddingVertical: 8 }}
+                        />
+                      </View>
+                    )}
+                  </>
+                )}
+              </Card>
+            )}
 
             {pendingInvites.length > 0 && (
               <Card style={{ gap: 10 }}>
@@ -1088,20 +1774,29 @@ export default function PartyWorkspaceScreen() {
             )}
 
             <View style={{ gap: 10 }}>
-              {!isOwner ? (
+              {canLeave && (
                 <PrimaryButton
                   title="Leave Party"
                   variant="outline"
+                  icon="log-out-outline"
                   onPress={() => void leaveParty()}
                 />
-              ) : (
-                party.status === "active" && (
-                  <PrimaryButton
-                    title="Archive Party"
-                    variant="danger"
-                    onPress={() => void archiveParty()}
-                  />
-                )
+              )}
+              {isOwner && party.status === "active" && (
+                <PrimaryButton
+                  title="Archive Party (Read-Only)"
+                  variant="outline"
+                  icon="archive-outline"
+                  onPress={() => void archiveParty()}
+                />
+              )}
+              {canDeleteParty && (
+                <PrimaryButton
+                  title="Delete Party Forever"
+                  variant="danger"
+                  icon="trash-outline"
+                  onPress={() => void deleteParty()}
+                />
               )}
             </View>
           </View>
@@ -1158,8 +1853,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingHorizontal: 20,
+    paddingTop: 10,
   },
   backBtn: {
     flexDirection: "row",
@@ -1173,14 +1868,15 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   titleBlock: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     paddingTop: 8,
-    paddingBottom: 10,
+    paddingBottom: 12,
   },
   partyTitle: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: "800",
+    letterSpacing: -0.5,
   },
   partySub: {
     color: colors.textMuted,
@@ -1188,16 +1884,16 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   tabStrip: {
-    paddingHorizontal: 16,
-    gap: 6,
-    paddingBottom: 10,
+    paddingHorizontal: 20,
+    gap: 8,
+    paddingBottom: 12,
   },
   tabPill: {
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     paddingVertical: 8,
   },
   tabPillActive: {
@@ -1213,9 +1909,30 @@ const styles = StyleSheet.create({
     color: colors.creamText,
   },
   body: {
-    padding: 16,
+    paddingHorizontal: 20,
     paddingTop: 4,
     paddingBottom: 32,
+  },
+  creamKpiLabel: {
+    color: colors.creamMuted,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+  },
+  creamFooterBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(16, 25, 16, 0.06)",
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  creamFooterLabel: {
+    color: colors.creamMuted,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.9,
   },
   kpiLabel: {
     color: colors.textSecondary,
@@ -1349,5 +2066,97 @@ const styles = StyleSheet.create({
     backgroundColor: "#0E150E",
     padding: 12,
     gap: 10,
+  },
+  inviteSearchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  inviteInputBox: {
+    flex: 1,
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 12,
+  },
+  atPrefix: {
+    color: colors.accent,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  inviteInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    paddingVertical: 10,
+  },
+  suggestList: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 10,
+  },
+  suggestRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  selectText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  memberBlock: {
+    borderTopWidth: 1,
+    borderTopColor: "#1C281C",
+    paddingTop: 12,
+    gap: 8,
+  },
+  memberRowTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  memberActionsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingLeft: 48,
+  },
+  ownerChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: "rgba(134,239,172,0.3)",
+    backgroundColor: "rgba(47,133,90,0.16)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  ownerChipText: {
+    color: colors.accent,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  removeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: "rgba(251,113,133,0.35)",
+    backgroundColor: colors.expenseBg,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
 });

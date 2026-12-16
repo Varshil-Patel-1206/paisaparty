@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -13,16 +14,15 @@ import { format, parseISO } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { TransactionModal } from "../../src/components/transaction-modal";
 import {
-  BadgePill,
   Card,
-  FieldInput,
   MoneyText,
   PrimaryButton,
 } from "../../src/components/ui";
+import { formatPaise } from "../../src/lib/currency";
 import { supabase } from "../../src/lib/supabase";
 import { computePersonalSummary } from "../../src/lib/summary";
 import { useAuth } from "../../src/providers/auth-provider";
-import { colors, radius } from "../../src/theme";
+import { colors, radius, spacing } from "../../src/theme";
 import type { PersonalCategory, PersonalTransaction } from "../../src/types/database";
 
 export default function TransactionsScreen() {
@@ -114,6 +114,8 @@ export default function TransactionsScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
@@ -126,24 +128,91 @@ export default function TransactionsScreen() {
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>
-              PRIVATE TO @{profile?.username ?? "you"}
+              @{profile?.username ?? "you"} · PRIVATE LEDGER
             </Text>
-            <Text style={styles.title}>Personal Ledger</Text>
+            <Text style={styles.title}>Ledger</Text>
           </View>
           <PrimaryButton
-            title="+ Add"
+            title="Add"
+            icon="add"
             onPress={() => {
               setEditingTx(undefined);
               setModalVisible(true);
             }}
-            style={{ minHeight: 40, paddingHorizontal: 14 }}
+            style={{ minHeight: 42, paddingHorizontal: 16, paddingVertical: 8 }}
           />
         </View>
 
-        <Card style={{ borderColor: "rgba(53,125,57,0.4)" }}>
-          <View style={styles.summaryRow}>
+        {/* Compact Search Bar */}
+        <View style={styles.searchWrap}>
+          <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search category, payee, or note..."
+            placeholderTextColor={colors.textMuted}
+            style={styles.searchInput}
+          />
+          {search.length > 0 ? (
+            <TouchableOpacity
+              onPress={() => setSearch("")}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons
+                name="close-circle"
+                size={18}
+                color={colors.textMuted}
+              />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        {/* Single-Row Horizontal Filter Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+        >
+          {(["all", "income", "expense"] as const).map((t) => {
+            const active = typeFilter === t;
+            return (
+              <TouchableOpacity
+                key={t}
+                onPress={() => setTypeFilter(t)}
+                style={[styles.pill, active ? styles.pillActive : null]}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    active ? styles.pillTextActive : null,
+                  ]}
+                >
+                  {t === "all" ? "All" : t === "income" ? "Income" : "Expense"}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+
+          <TouchableOpacity
+            onPress={() => setShowArchived((s) => !s)}
+            style={[styles.pill, showArchived ? styles.pillActive : null]}
+          >
+            <Text
+              style={[
+                styles.pillText,
+                showArchived ? styles.pillTextActive : null,
+              ]}
+            >
+              Archived
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+
+        {/* Slim Net Summary Bar */}
+        <View style={styles.summaryRibbon}>
+          <View>
             <Text style={styles.summaryLabel}>
-              NET CASH FLOW ({summary.transactionCount})
+              FILTERED NET ({filteredRows.length})
             </Text>
             <MoneyText
               paise={summary.netCashFlowPaise}
@@ -155,133 +224,101 @@ export default function TransactionsScreen() {
                     : "settled"
               }
               showSign
+              style={{ fontSize: 18, marginTop: 2 }}
             />
           </View>
-        </Card>
+          <View style={styles.ribbonRight}>
+            <Text style={styles.miniStat}>
+              In <Text style={{ color: colors.income }}>{formatPaise(summary.incomePaise)}</Text>
+            </Text>
+            <Text style={styles.miniStat}>
+              Out <Text style={{ color: colors.expense }}>{formatPaise(summary.expensePaise)}</Text>
+            </Text>
+          </View>
+        </View>
 
-        <Card style={{ gap: 12 }}>
-          <FieldInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search category, payee, or note..."
-          />
-
-          <View style={styles.filterRow}>
-            {(["all", "income", "expense"] as const).map((t) => {
-              const active = typeFilter === t;
+        {/* Clean Unstuffed Ledger List */}
+        <Card style={styles.listCard}>
+          {filteredRows.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons
+                name="receipt-outline"
+                size={26}
+                color={colors.textMuted}
+              />
+              <Text style={styles.emptyText}>
+                No matching transactions found.
+              </Text>
+            </View>
+          ) : (
+            filteredRows.map((tx, idx) => {
+              const isIncome = tx.type === "income";
+              const archived = Boolean(tx.archived_at);
               return (
                 <TouchableOpacity
-                  key={t}
-                  onPress={() => setTypeFilter(t)}
-                  style={[styles.pill, active ? styles.pillActive : null]}
+                  key={tx.id}
+                  activeOpacity={0.75}
+                  onPress={() => {
+                    setEditingTx(tx);
+                    setModalVisible(true);
+                  }}
+                  style={[
+                    styles.txRow,
+                    idx > 0 ? styles.txDivider : null,
+                    archived ? { opacity: 0.55 } : null,
+                  ]}
                 >
-                  <Text
+                  <View
                     style={[
-                      styles.pillText,
-                      active ? styles.pillTextActive : null,
+                      styles.txIconWrap,
+                      {
+                        backgroundColor: isIncome
+                          ? colors.incomeBg
+                          : colors.expenseBg,
+                      },
                     ]}
                   >
-                    {t === "all" ? "All" : t === "income" ? "Income" : "Expense"}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+                    <Ionicons
+                      name={isIncome ? "arrow-down" : "arrow-up"}
+                      size={16}
+                      color={isIncome ? colors.income : colors.expense}
+                    />
+                  </View>
 
-            <TouchableOpacity
-              onPress={() => setShowArchived((s) => !s)}
-              style={[
-                styles.pill,
-                showArchived ? styles.pillActive : null,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.pillText,
-                  showArchived ? styles.pillTextActive : null,
-                ]}
-              >
-                Archived
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </Card>
-
-        {filteredRows.length === 0 ? (
-          <Card>
-            <Text style={styles.emptyText}>
-              No matching transactions found.
-            </Text>
-          </Card>
-        ) : (
-          filteredRows.map((tx) => {
-            const isIncome = tx.type === "income";
-            const archived = Boolean(tx.archived_at);
-            return (
-              <Card
-                key={tx.id}
-                style={{ opacity: archived ? 0.6 : 1, gap: 10 }}
-              >
-                <View style={styles.rowTop}>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <View style={styles.badgeLine}>
-                      <BadgePill
-                        label={isIncome ? "Income" : "Expense"}
-                        tone={isIncome ? "income" : "expense"}
-                      />
-                      <BadgePill label={tx.category} tone="muted" />
-                      {archived ? <BadgePill label="Archived" tone="muted" /> : null}
-                    </View>
-                    <Text style={styles.txName}>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={styles.txName} numberOfLines={1}>
                       {tx.counterparty || tx.note || tx.category}
                     </Text>
-                    <Text style={styles.txDate}>
-                      {format(parseISO(tx.occurred_at), "dd MMM yyyy")}
-                      {tx.counterparty && tx.note ? ` · ${tx.note}` : ""}
+                    <Text style={styles.txDate} numberOfLines={1}>
+                      {tx.category} · {format(parseISO(tx.occurred_at), "dd MMM")}
+                      {archived ? " · Archived" : ""}
                     </Text>
                   </View>
 
-                  <MoneyText
-                    paise={isIncome ? tx.amount_paise : -tx.amount_paise}
-                    tone={isIncome ? "income" : "expense"}
-                    showSign
-                    style={{ fontSize: 16 }}
-                  />
-                </View>
-
-                <View style={styles.rowActions}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setEditingTx(tx);
-                      setModalVisible(true);
-                    }}
-                    style={styles.actionChip}
-                  >
-                    <Ionicons
-                      name="create-outline"
-                      size={14}
-                      color={colors.textSecondary}
+                  <View style={styles.txRight}>
+                    <MoneyText
+                      paise={isIncome ? tx.amount_paise : -tx.amount_paise}
+                      tone={isIncome ? "income" : "expense"}
+                      showSign
+                      style={{ fontSize: 15 }}
                     />
-                    <Text style={styles.actionText}>Edit</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => void toggleArchive(tx)}
-                    style={styles.actionChip}
-                  >
-                    <Ionicons
-                      name={archived ? "refresh-outline" : "archive-outline"}
-                      size={14}
-                      color={archived ? colors.accent : colors.textMuted}
-                    />
-                    <Text style={styles.actionText}>
-                      {archived ? "Restore" : "Archive"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </Card>
-            );
-          })
-        )}
+                    <TouchableOpacity
+                      onPress={() => void toggleArchive(tx)}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      style={styles.archiveIconBtn}
+                    >
+                      <Ionicons
+                        name={archived ? "refresh-outline" : "archive-outline"}
+                        size={16}
+                        color={archived ? colors.accent : colors.textMuted}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </Card>
       </ScrollView>
 
       {user && (
@@ -305,9 +342,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   container: {
-    padding: 16,
-    gap: 12,
+    paddingHorizontal: spacing.pageX,
+    paddingTop: 14,
     paddingBottom: 32,
+    gap: 14,
   },
   header: {
     flexDirection: "row",
@@ -315,40 +353,46 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   eyebrow: {
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",
-    letterSpacing: 1.5,
+    letterSpacing: 1.4,
   },
   title: {
     color: colors.text,
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: "800",
+    letterSpacing: -0.6,
     marginTop: 2,
   },
-  summaryRow: {
+  searchWrap: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    gap: 10,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.pill,
+    paddingHorizontal: 14,
+    minHeight: 46,
   },
-  summaryLabel: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 1.1,
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    paddingVertical: 10,
   },
   filterRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
+    gap: 8,
+    paddingVertical: 2,
   },
   pill: {
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.bgSubtle,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 15,
+    paddingVertical: 8,
   },
   pillActive: {
     backgroundColor: colors.cream,
@@ -357,57 +401,82 @@ const styles = StyleSheet.create({
   pillText: {
     color: colors.textMuted,
     fontSize: 12,
-    fontWeight: "600",
+    fontWeight: "700",
   },
   pillTextActive: {
     color: colors.creamText,
   },
-  emptyText: {
-    color: colors.textMuted,
-    textAlign: "center",
-    paddingVertical: 20,
-  },
-  rowTop: {
+  summaryRibbon: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 10,
+    alignItems: "center",
+    backgroundColor: colors.bgSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  badgeLine: {
+  summaryLabel: {
+    color: colors.textMuted,
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1.1,
+  },
+  ribbonRight: {
+    alignItems: "flex-end",
+    gap: 3,
+  },
+  miniStat: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  listCard: {
+    paddingVertical: 6,
+    paddingHorizontal: 16,
+  },
+  emptyBox: {
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 28,
+  },
+  emptyText: {
+    color: colors.textMuted,
+    fontSize: 13,
+  },
+  txRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 13,
+  },
+  txDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  txIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
   },
   txName: {
     color: colors.text,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "700",
   },
   txDate: {
     color: colors.textMuted,
     fontSize: 12,
   },
-  rowActions: {
-    flexDirection: "row",
-    gap: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#1C281C",
-    paddingTop: 10,
-  },
-  actionChip: {
+  txRight: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bgSubtle,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    gap: 10,
   },
-  actionText: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    fontWeight: "600",
+  archiveIconBtn: {
+    padding: 4,
   },
 });

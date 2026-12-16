@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { format } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { fallbackParsePartyExpense } from "../lib/ai-fallback";
@@ -28,6 +29,7 @@ import type {
 } from "../types/database";
 import { DatePickerField } from "./date-picker-field";
 import { BadgePill, FieldInput, PrimaryButton } from "./ui";
+import { VoiceMicButton } from "./voice-mic-button";
 
 export interface MemberProfileLite {
   profile: Pick<Profile, "id" | "username" | "display_name" | "avatar_url">;
@@ -56,6 +58,7 @@ export function PartyExpenseModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [title, setTitle] = useState("");
   const [amountRupees, setAmountRupees] = useState("");
   const [payerMode, setPayerMode] = useState<"single" | "multiple">("single");
@@ -68,6 +71,7 @@ export function PartyExpenseModal({
   const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [fixedShares, setFixedShares] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
+  const [quickOpen, setQuickOpen] = useState(false);
   const [smartPrompt, setSmartPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -80,6 +84,7 @@ export function PartyExpenseModal({
   useEffect(() => {
     if (!visible) return;
     setError(null);
+    setQuickOpen(mode === "create");
     setSmartPrompt("");
 
     if (mode === "edit" && expense) {
@@ -188,9 +193,9 @@ export function PartyExpenseModal({
     );
   }
 
-  function handleSmartFill() {
+  function applySmartFillText(promptText: string) {
     const parsed = fallbackParsePartyExpense(
-      smartPrompt,
+      promptText,
       currentUserId,
       members.map((m) => ({
         id: m.profile.id,
@@ -211,6 +216,11 @@ export function PartyExpenseModal({
     setSplitMethod(parsed.splitMethod);
     setParticipantIds(parsed.participantIds);
     setNotes(parsed.notes);
+    setQuickOpen(false);
+  }
+
+  function handleSmartFill() {
+    applySmartFillText(smartPrompt);
   }
 
   async function handleSubmit() {
@@ -313,7 +323,12 @@ export function PartyExpenseModal({
   return (
     <Modal visible={visible} animationType="slide" transparent>
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View
+          style={[
+            styles.sheet,
+            { paddingBottom: Math.max(insets.bottom, 22) },
+          ]}
+        >
           <View style={styles.header}>
             <View>
               <Text style={styles.eyebrow}>SHARED PARTY EXPENSE</Text>
@@ -321,30 +336,79 @@ export function PartyExpenseModal({
                 {mode === "create" ? "Add Shared Expense" : "Edit Expense"}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose}>
-              <Ionicons name="close" size={22} color={colors.textMuted} />
-            </TouchableOpacity>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              {mode === "create" ? (
+                <TouchableOpacity
+                  onPress={() => setQuickOpen((o) => !o)}
+                  style={[
+                    styles.toggleChip,
+                    {
+                      borderWidth: 1,
+                      borderColor: colors.borderStrong,
+                      backgroundColor: quickOpen ? colors.cream : colors.bgSubtle,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="sparkles-outline"
+                    size={13}
+                    color={quickOpen ? colors.creamText : colors.accent}
+                  />
+                  <Text
+                    style={{
+                      color: quickOpen ? colors.creamText : colors.accent,
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    Quick Fill
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={onClose}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.body}
           >
-            {mode === "create" && (
+            {mode === "create" && quickOpen && (
               <View style={styles.smartBox}>
-                <Text style={styles.smartLabel}>Quick-Fill</Text>
+                <Text style={styles.smartLabel}>Type or speak a note to auto-fill</Text>
                 <View style={styles.smartRow}>
-                  <FieldInput
-                    value={smartPrompt}
-                    onChangeText={setSmartPrompt}
-                    placeholder='e.g. "Dinner 1200 paid by @amit"'
-                    style={{ flex: 1 }}
+                  <View style={{ flex: 1 }}>
+                    <FieldInput
+                      value={smartPrompt}
+                      onChangeText={setSmartPrompt}
+                      placeholder='e.g. "Dinner 1200 paid by @amit"'
+                    />
+                  </View>
+                  <VoiceMicButton
+                    fieldLabel="Quick Entry"
+                    size="sm"
+                    onTranscript={(spoken) => {
+                      setSmartPrompt(spoken);
+                      applySmartFillText(spoken);
+                    }}
+                    onError={setError}
                   />
                   <PrimaryButton
                     title="Fill"
-                    variant="outline"
+                    variant="cream"
                     onPress={handleSmartFill}
-                    style={{ minHeight: 44 }}
+                    style={{ minHeight: 46, paddingHorizontal: 14 }}
                   />
                 </View>
               </View>
@@ -361,6 +425,13 @@ export function PartyExpenseModal({
               placeholder="Electricity bill, hostel dinner..."
               value={title}
               onChangeText={setTitle}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel="Expense Title"
+                  onTranscript={(spoken) => setTitle(spoken)}
+                  onError={setError}
+                />
+              }
             />
 
             <FieldInput
@@ -579,6 +650,15 @@ export function PartyExpenseModal({
               placeholder="Bill reference..."
               value={notes}
               onChangeText={setNotes}
+              rightAccessory={
+                <VoiceMicButton
+                  fieldLabel="Notes"
+                  onTranscript={(spoken) =>
+                    setNotes((prev) => (prev ? `${prev} ${spoken}` : spoken))
+                  }
+                  onError={setError}
+                />
+              }
             />
 
             <View style={styles.footer}>

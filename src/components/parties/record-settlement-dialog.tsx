@@ -190,11 +190,10 @@ export function RecordSettlementDialog({
               <div className="flex items-start gap-2.5 rounded-2xl border border-[#85BB65]/30 bg-[#121D12] p-3.5 text-xs text-[#C6D0C0]">
                 <Info className="mt-0.5 size-4 shrink-0 text-[#85BB65]" aria-hidden="true" />
                 <span>
-                  This saves as a{" "}
-                  <strong className="text-[#F3F5F0]">
-                    Manual · Self-reported
-                  </strong>{" "}
-                  record and updates Party balances exactly once.
+                  Saves as{" "}
+                  <strong className="text-[#F3F5F0]">Pending approval</strong>{" "}
+                  first. Balances update automatically once the other split
+                  members approve.
                 </span>
               </div>
 

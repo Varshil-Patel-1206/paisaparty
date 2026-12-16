@@ -81,7 +81,7 @@ export function VoiceMicButton({
     };
   }, []);
 
-  function toggleListening() {
+  async function toggleListening() {
     if (listening && recognitionRef.current) {
       recognitionRef.current.stop();
       setListening(false);
@@ -95,6 +95,18 @@ export function VoiceMicButton({
     }
 
     onError?.(null);
+
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+      } catch {
+        onError?.("Microphone permission denied. Allow mic access in your browser.");
+        return;
+      }
+    }
 
     try {
       const recognition = new Recognition();

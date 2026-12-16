@@ -1,9 +1,23 @@
 import React, { useEffect } from "react";
+import { AppState, Platform } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { useFonts } from "expo-font";
+import { Ionicons } from "@expo/vector-icons";
+import { NavigationBar } from "expo-navigation-bar";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "../src/providers/auth-provider";
 import { colors } from "../src/theme";
+
+function applyImmersiveAndroidNav() {
+  if (Platform.OS !== "android") return;
+  try {
+    NavigationBar.setStyle("light");
+    NavigationBar.setHidden(true);
+  } catch {
+    // Ignore on unsupported Android builds
+  }
+}
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { user, profile, loading } = useAuth();
@@ -41,10 +55,25 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 export default function RootLayout() {
+  useFonts(Ionicons.font);
+
+  useEffect(() => {
+    applyImmersiveAndroidNav();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        applyImmersiveAndroidNav();
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>
         <StatusBar style="light" />
+        {Platform.OS === "android" ? (
+          <NavigationBar hidden style="light" />
+        ) : null}
         <AuthGate>
           <Stack
             screenOptions={{

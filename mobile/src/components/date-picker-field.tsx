@@ -37,6 +37,7 @@ export function DatePickerField({
   onChange: (nextDate: string) => void;
 }) {
   const selected = safeParseDate(value);
+  const [expanded, setExpanded] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState<Date>(() =>
     startOfMonth(selected),
   );
@@ -53,108 +54,134 @@ export function DatePickerField({
     end: endOfWeek(monthEnd, { weekStartsOn: 0 }),
   });
 
-  function pickDate(d: Date) {
+  function pickDate(d: Date, closeCalendar = false) {
     setVisibleMonth(startOfMonth(d));
     onChange(format(d, "yyyy-MM-dd"));
+    if (closeCalendar) {
+      setExpanded(false);
+    }
   }
 
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 8 }}>
       <Text style={styles.label}>{label}</Text>
-      <View style={styles.box}>
-        <View style={styles.topRow}>
-          <View style={styles.dateBadge}>
-            <Ionicons name="calendar-outline" size={14} color={colors.accent} />
-            <Text style={styles.dateText}>
-              {format(selected, "EEE, dd MMM yyyy")}
-            </Text>
-          </View>
-          <View style={styles.quickRow}>
-            <TouchableOpacity
-              onPress={() => pickDate(today)}
-              style={[
-                styles.chip,
-                value === todayStr ? styles.chipActive : null,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  value === todayStr ? styles.chipTextActive : null,
-                ]}
-              >
-                Today
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => pickDate(yesterday)}
-              style={[
-                styles.chip,
-                value === yesterdayStr ? styles.chipActive : null,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  value === yesterdayStr ? styles.chipTextActive : null,
-                ]}
-              >
-                Yesterday
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.monthRow}>
-          <TouchableOpacity
-            onPress={() => setVisibleMonth((m) => subMonths(m, 1))}
-            style={styles.navBtn}
+      <View style={styles.quickRow}>
+        <TouchableOpacity
+          onPress={() => pickDate(today)}
+          style={[
+            styles.chip,
+            value === todayStr ? styles.chipActive : null,
+          ]}
+        >
+          <Text
+            style={[
+              styles.chipText,
+              value === todayStr ? styles.chipTextActive : null,
+            ]}
           >
-            <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
-          <Text style={styles.monthTitle}>
-            {format(visibleMonth, "MMMM yyyy")}
+            Today
           </Text>
-          <TouchableOpacity
-            onPress={() => setVisibleMonth((m) => addMonths(m, 1))}
-            style={styles.navBtn}
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => pickDate(yesterday)}
+          style={[
+            styles.chip,
+            value === yesterdayStr ? styles.chipActive : null,
+          ]}
+        >
+          <Text
+            style={[
+              styles.chipText,
+              value === yesterdayStr ? styles.chipTextActive : null,
+            ]}
           >
-            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
-        </View>
+            Yesterday
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setExpanded((e) => !e)}
+          style={[
+            styles.chip,
+            styles.calendarBtn,
+            expanded ? styles.calendarBtnActive : null,
+          ]}
+        >
+          <Ionicons
+            name="calendar-outline"
+            size={14}
+            color={expanded ? colors.creamText : colors.accent}
+          />
+          <Text
+            style={[
+              styles.chipText,
+              expanded
+                ? { color: colors.creamText }
+                : { color: colors.text },
+            ]}
+          >
+            {format(selected, "dd MMM yyyy")}
+          </Text>
+          <Ionicons
+            name={expanded ? "chevron-up" : "chevron-down"}
+            size={14}
+            color={expanded ? colors.creamText : colors.textMuted}
+          />
+        </TouchableOpacity>
+      </View>
 
-        <View style={styles.grid}>
-          {WEEKDAYS.map((wd) => (
-            <View key={wd} style={styles.cell}>
-              <Text style={styles.weekday}>{wd}</Text>
-            </View>
-          ))}
-          {days.map((d) => {
-            const isSelected = isSameDay(d, selected);
-            const inMonth = isSameMonth(d, visibleMonth);
-            return (
-              <TouchableOpacity
-                key={d.toISOString()}
-                onPress={() => pickDate(d)}
-                style={[
-                  styles.cell,
-                  isSelected ? styles.selectedCell : null,
-                ]}
-              >
-                <Text
+      {expanded && (
+        <View style={styles.box}>
+          <View style={styles.monthRow}>
+            <TouchableOpacity
+              onPress={() => setVisibleMonth((m) => subMonths(m, 1))}
+              style={styles.navBtn}
+            >
+              <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+            <Text style={styles.monthTitle}>
+              {format(visibleMonth, "MMMM yyyy")}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setVisibleMonth((m) => addMonths(m, 1))}
+              style={styles.navBtn}
+            >
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.grid}>
+            {WEEKDAYS.map((wd) => (
+              <View key={wd} style={styles.cell}>
+                <Text style={styles.weekday}>{wd}</Text>
+              </View>
+            ))}
+            {days.map((d) => {
+              const isSelected = isSameDay(d, selected);
+              const inMonth = isSameMonth(d, visibleMonth);
+              return (
+                <TouchableOpacity
+                  key={d.toISOString()}
+                  onPress={() => pickDate(d, true)}
                   style={[
-                    styles.dayNum,
-                    !inMonth ? { opacity: 0.3 } : null,
-                    isSelected ? styles.selectedDayNum : null,
+                    styles.cell,
+                    isSelected ? styles.selectedCell : null,
                   ]}
                 >
-                  {format(d, "d")}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+                  <Text
+                    style={[
+                      styles.dayNum,
+                      !inMonth ? { opacity: 0.3 } : null,
+                      isSelected ? styles.selectedDayNum : null,
+                    ]}
+                  >
+                    {format(d, "d")}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }
@@ -164,8 +191,43 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     textTransform: "uppercase",
+  },
+  quickRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  chip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  chipActive: {
+    backgroundColor: colors.cream,
+    borderColor: colors.cream,
+  },
+  chipText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  chipTextActive: {
+    color: colors.creamText,
+  },
+  calendarBtn: {
+    borderColor: colors.borderStrong,
+  },
+  calendarBtnActive: {
+    backgroundColor: colors.cream,
+    borderColor: colors.cream,
   },
   box: {
     borderRadius: radius.lg,
@@ -173,64 +235,25 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.bgSubtle,
     padding: 12,
-    gap: 10,
-  },
-  topRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
     gap: 8,
-  },
-  dateBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  dateText: {
-    color: colors.text,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  quickRow: {
-    flexDirection: "row",
-    gap: 6,
-  },
-  chip: {
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  chipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  chipText: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  chipTextActive: {
-    color: colors.text,
   },
   monthRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    borderTopWidth: 1,
-    borderTopColor: "#1C281C",
-    paddingTop: 8,
   },
   navBtn: {
-    padding: 4,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
   },
   monthTitle: {
     color: colors.text,
-    fontSize: 13,
-    fontWeight: "700",
+    fontSize: 14,
+    fontWeight: "800",
   },
   grid: {
     flexDirection: "row",
@@ -238,25 +261,26 @@ const styles = StyleSheet.create({
   },
   cell: {
     width: "14.28%",
-    height: 32,
+    height: 34,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 10,
   },
   selectedCell: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.cream,
   },
   weekday: {
     color: colors.textMuted,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: "700",
   },
   dayNum: {
     color: colors.text,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "600",
   },
   selectedDayNum: {
+    color: colors.creamText,
     fontWeight: "800",
   },
 });

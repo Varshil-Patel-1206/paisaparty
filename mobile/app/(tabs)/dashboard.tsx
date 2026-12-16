@@ -13,11 +13,14 @@ import { format, parseISO } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { TransactionModal } from "../../src/components/transaction-modal";
 import {
+  AvatarCircle,
   BadgePill,
   Card,
   MoneyText,
   PrimaryButton,
+  SectionHeader,
 } from "../../src/components/ui";
+import { formatPaise } from "../../src/lib/currency";
 import { supabase } from "../../src/lib/supabase";
 import {
   computePersonalSummary,
@@ -26,7 +29,7 @@ import {
   type SummaryPeriod,
 } from "../../src/lib/summary";
 import { useAuth } from "../../src/providers/auth-provider";
-import { colors, radius } from "../../src/theme";
+import { colors, radius, spacing } from "../../src/theme";
 import type { PersonalCategory, PersonalTransaction } from "../../src/types/database";
 
 const PERIODS: Array<{ value: SummaryPeriod; label: string }> = [
@@ -47,6 +50,9 @@ export default function DashboardScreen() {
   const [categories, setCategories] = useState<PersonalCategory[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState<PersonalTransaction | undefined>(
+    undefined,
+  );
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -70,7 +76,7 @@ export default function DashboardScreen() {
         .is("archived_at", null)
         .order("occurred_at", { ascending: false })
         .order("created_at", { ascending: false })
-        .limit(6),
+        .limit(5),
       supabase
         .from("personal_categories")
         .select("*")
@@ -95,16 +101,25 @@ export default function DashboardScreen() {
     setRefreshing(false);
   }
 
-  const netTone =
+  const firstName = (profile?.display_name ?? "there").trim().split(/\s+/)[0];
+  const netStatusLabel =
     summary.netCashFlowPaise > 0
-      ? "income"
+      ? "Surplus"
       : summary.netCashFlowPaise < 0
-        ? "expense"
-        : "settled";
+        ? "Deficit"
+        : "Balanced";
+
+  const netHeroColor =
+    summary.netCashFlowPaise > 0
+      ? "#15803D"
+      : summary.netCashFlowPaise < 0
+        ? "#BE123C"
+        : colors.creamText;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView
+        showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
@@ -114,196 +129,284 @@ export default function DashboardScreen() {
           />
         }
       >
-        {/* Header Vault Banner */}
-        <Card style={styles.heroCard}>
-          <View style={styles.eyebrowRow}>
-            <Ionicons name="lock-closed" size={12} color={colors.accent} />
+        {/* Open Editorial Greeting */}
+        <View style={styles.topHeader}>
+          <View style={{ flex: 1 }}>
             <Text style={styles.eyebrow}>
-              PRIVATE CASH FLOW · {getPeriodDateRange(period).label.toUpperCase()}
+              YOUR PERSONAL MONEY ·{" "}
+              {getPeriodDateRange(period).label.toUpperCase()}
+            </Text>
+            <Text style={styles.greeting} numberOfLines={1}>
+              Hey, {firstName}
             </Text>
           </View>
+          <TouchableOpacity
+            onPress={() => router.push("/(tabs)/settings")}
+            activeOpacity={0.8}
+            style={styles.profilePill}
+          >
+            <AvatarCircle
+              label={profile?.display_name ?? profile?.username ?? "P"}
+              size={38}
+              tone="emerald"
+            />
+          </TouchableOpacity>
+        </View>
 
-          <View style={styles.greetingRow}>
-            <Text style={styles.greeting}>
-              Hey, {profile?.display_name ?? "there"}
-            </Text>
-            {profile?.username ? (
-              <BadgePill label={`@${profile.username}`} tone="settled" />
-            ) : null}
-          </View>
-
-          {/* Period 2x2 Matrix */}
-          <View style={styles.periodGrid}>
-            {PERIODS.map((p) => {
-              const active = p.value === period;
-              return (
-                <TouchableOpacity
-                  key={p.value}
-                  onPress={() => setPeriod(p.value)}
+        {/* Sleek Single-Row Horizontal Period Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.periodRow}
+        >
+          {PERIODS.map((p) => {
+            const active = p.value === period;
+            return (
+              <TouchableOpacity
+                key={p.value}
+                onPress={() => setPeriod(p.value)}
+                style={[
+                  styles.periodPill,
+                  active ? styles.periodPillActive : null,
+                ]}
+              >
+                <Text
                   style={[
-                    styles.periodBtn,
-                    active ? styles.periodBtnActive : null,
+                    styles.periodText,
+                    active ? styles.periodTextActive : null,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.periodText,
-                      active ? styles.periodTextActive : null,
-                    ]}
-                  >
-                    {p.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+                  {p.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Warm Cream Centerpiece Hero Card */}
+        <Card variant="cream" style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <Text style={styles.heroLabel}>YOUR BALANCE</Text>
+            <BadgePill
+              label={`${netStatusLabel} · ${summary.transactionCount} ${
+                summary.transactionCount === 1 ? "entry" : "entries"
+              }`}
+              tone="dark"
+            />
           </View>
 
-          <PrimaryButton
-            title="+ Add transaction"
-            onPress={() => setModalOpen(true)}
-          />
-        </Card>
+          <Text
+            style={[
+              styles.heroAmount,
+              { color: netHeroColor, fontVariant: ["tabular-nums"] },
+            ]}
+          >
+            {formatPaise(summary.netCashFlowPaise, { showSign: true })}
+          </Text>
 
-        {/* KPI Cards */}
-        <Card style={{ borderColor: "rgba(53,125,57,0.45)", gap: 6 }}>
-          <View style={styles.kpiHeader}>
-            <Text style={styles.kpiLabel}>NET CASH FLOW</Text>
-            <View style={styles.kpiIcon}>
-              <Ionicons name="wallet-outline" size={16} color={colors.accent} />
+          <View style={styles.heroStatsBar}>
+            <View style={styles.heroStatCol}>
+              <View style={styles.statTagRow}>
+                <Ionicons name="arrow-down-circle" size={14} color="#15803D" />
+                <Text style={styles.statTag}>EARNED</Text>
+              </View>
+              <Text
+                style={[
+                  styles.statVal,
+                  { color: "#15803D", fontVariant: ["tabular-nums"] },
+                ]}
+              >
+                {formatPaise(summary.incomePaise)}
+              </Text>
+            </View>
+
+            <View style={styles.heroStatDivider} />
+
+            <View style={styles.heroStatCol}>
+              <View style={styles.statTagRow}>
+                <Ionicons name="arrow-up-circle" size={14} color="#BE123C" />
+                <Text style={styles.statTag}>SPENT</Text>
+              </View>
+              <Text
+                style={[
+                  styles.statVal,
+                  { color: "#BE123C", fontVariant: ["tabular-nums"] },
+                ]}
+              >
+                {formatPaise(summary.expensePaise)}
+              </Text>
             </View>
           </View>
-          <MoneyText
-            paise={summary.netCashFlowPaise}
-            tone={netTone}
-            showSign
-            style={{ fontSize: 30 }}
-          />
-          <Text style={styles.kpiSub}>
-            Across {summary.transactionCount} active{" "}
-            {summary.transactionCount === 1 ? "entry" : "entries"}
-          </Text>
         </Card>
 
-        <View style={styles.twoCol}>
-          <Card style={{ flex: 1, gap: 6 }}>
-            <Text style={styles.kpiLabel}>INCOME</Text>
-            <MoneyText
-              paise={summary.incomePaise}
-              tone="income"
-              style={{ fontSize: 20 }}
-            />
+        {/* Primary Thumb Actions */}
+        <View style={styles.actionRow}>
+          <PrimaryButton
+            title="Add Entry"
+            icon="add-circle-outline"
+            onPress={() => {
+              setEditingTx(undefined);
+              setModalOpen(true);
+            }}
+            style={{ flex: 1.15 }}
+          />
+          <PrimaryButton
+            title="Parties"
+            icon="people-outline"
+            variant="outline"
+            onPress={() => router.push("/(tabs)/parties")}
+            style={{ flex: 0.85 }}
+          />
+        </View>
+
+        {summary.transactionCount === 0 && (
+          <Card
+            style={{
+              gap: 10,
+              borderColor: "rgba(133, 187, 101, 0.35)",
+              backgroundColor: "#111A11",
+            }}
+          >
+            <Text
+              style={{
+                color: colors.accent,
+                fontSize: 12,
+                fontWeight: "800",
+                letterSpacing: 1,
+                textTransform: "uppercase",
+              }}
+            >
+              Quick Start
+            </Text>
+            <Text style={{ color: colors.text, fontSize: 14, lineHeight: 20 }}>
+              1. Tap <Text style={{ fontWeight: "800" }}>Add Entry</Text> to log
+              your personal income or expenses.
+            </Text>
+            <Text style={{ color: colors.text, fontSize: 14, lineHeight: 20 }}>
+              2. Open <Text style={{ fontWeight: "800" }}>Parties</Text> to
+              split group bills (hostel, trips, dinners) with friends.
+            </Text>
+            <Text style={{ color: colors.text, fontSize: 14, lineHeight: 20 }}>
+              3. Settlements wait for member approval before balances change.
+            </Text>
           </Card>
-          <Card style={{ flex: 1, gap: 6 }}>
-            <Text style={styles.kpiLabel}>EXPENSE</Text>
-            <MoneyText
-              paise={summary.expensePaise}
-              tone="expense"
-              style={{ fontSize: 20 }}
-            />
+        )}
+
+        {/* Spending Breakdown */}
+        <View style={styles.sectionBlock}>
+          <SectionHeader title="Where it went" />
+          <Card style={{ gap: 14 }}>
+            {summary.topExpenseCategories.length === 0 ? (
+              <Text style={styles.mutedText}>
+                No expenses recorded for this period yet.
+              </Text>
+            ) : (
+              summary.topExpenseCategories.slice(0, 4).map((item) => (
+                <View key={item.category} style={{ gap: 7 }}>
+                  <View style={styles.catRow}>
+                    <Text style={styles.catName}>
+                      {item.category}{" "}
+                      <Text style={styles.catPct}>
+                        · {item.percentOfExpense}%
+                      </Text>
+                    </Text>
+                    <MoneyText
+                      paise={item.totalPaise}
+                      style={{ fontSize: 13 }}
+                    />
+                  </View>
+                  <View style={styles.barTrack}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        { width: `${Math.max(4, item.percentOfExpense)}%` },
+                      ]}
+                    />
+                  </View>
+                </View>
+              ))
+            )}
           </Card>
         </View>
 
-        {/* Top Categories */}
-        <Card style={{ gap: 12 }}>
-          <Text style={styles.sectionTitle}>Top expense categories</Text>
-          {summary.topExpenseCategories.length === 0 ? (
-            <Text style={styles.mutedText}>
-              No personal expenses recorded in this period yet.
-            </Text>
-          ) : (
-            summary.topExpenseCategories.map((item) => (
-              <View key={item.category} style={{ gap: 6 }}>
-                <View style={styles.catRow}>
-                  <Text style={styles.catName}>
-                    {item.category}{" "}
-                    <Text style={{ color: colors.textMuted }}>
-                      ({item.percentOfExpense}%)
-                    </Text>
-                  </Text>
-                  <MoneyText paise={item.totalPaise} style={{ fontSize: 13 }} />
-                </View>
-                <View style={styles.barTrack}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      { width: `${Math.max(4, item.percentOfExpense)}%` },
-                    ]}
-                  />
-                </View>
-              </View>
-            ))
-          )}
-        </Card>
-
-        {/* Recent Transactions */}
-        <Card style={{ gap: 12 }}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Recent transactions</Text>
-            <TouchableOpacity
-              onPress={() => router.push("/(tabs)/transactions")}
-            >
-              <Text style={styles.linkText}>View all →</Text>
-            </TouchableOpacity>
-          </View>
-
-          {recent.length === 0 ? (
-            <Text style={styles.mutedText}>
-              Your wallet is suspiciously peaceful. Tap "+ Add transaction" to
-              log your first entry.
-            </Text>
-          ) : (
-            recent.map((tx, idx) => {
-              const isIncome = tx.type === "income";
-              return (
-                <View
-                  key={tx.id}
-                  style={[
-                    styles.txRow,
-                    idx > 0 ? styles.txDivider : null,
-                  ]}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.txTitle} numberOfLines={1}>
-                      {tx.counterparty || tx.note || tx.category}
-                    </Text>
-                    <Text style={styles.txMeta} numberOfLines={1}>
-                      {tx.category} ·{" "}
-                      {format(parseISO(tx.occurred_at), "dd MMM yyyy")}
-                    </Text>
-                  </View>
-                  <MoneyText
-                    paise={isIncome ? tx.amount_paise : -tx.amount_paise}
-                    tone={isIncome ? "income" : "expense"}
-                    showSign
-                    style={{ fontSize: 14 }}
-                  />
-                </View>
-              );
-            })
-          )}
-        </Card>
-
-        {/* Shared Parties Callout */}
-        <Card style={{ borderColor: "#344B34", gap: 10 }}>
-          <BadgePill label="SHARED LEDGERS" tone="settled" />
-          <Text style={styles.sectionTitle}>Shared Parties</Text>
-          <Text style={styles.mutedText}>
-            Split trips, hostel bills, and flat rent without mixing them into
-            your private ledger.
-          </Text>
-          <PrimaryButton
-            title="Open Parties"
-            variant="cream"
-            onPress={() => router.push("/(tabs)/parties")}
+        {/* Recent Activity List */}
+        <View style={styles.sectionBlock}>
+          <SectionHeader
+            title="Recent activity"
+            actionLabel="See all"
+            onAction={() => router.push("/(tabs)/transactions")}
           />
-        </Card>
+
+          <Card style={styles.listCard}>
+            {recent.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Ionicons
+                  name="wallet-outline"
+                  size={24}
+                  color={colors.textMuted}
+                />
+                <Text style={styles.mutedText}>
+                  No entries yet. Tap Add Entry above to log your first rupee.
+                </Text>
+              </View>
+            ) : (
+              recent.map((tx, idx) => {
+                const isIncome = tx.type === "income";
+                return (
+                  <TouchableOpacity
+                    key={tx.id}
+                    activeOpacity={0.75}
+                    onPress={() => {
+                      setEditingTx(tx);
+                      setModalOpen(true);
+                    }}
+                    style={[styles.txRow, idx > 0 ? styles.txDivider : null]}
+                  >
+                    <View
+                      style={[
+                        styles.txIconWrap,
+                        {
+                          backgroundColor: isIncome
+                            ? colors.incomeBg
+                            : colors.expenseBg,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isIncome ? "arrow-down" : "arrow-up"}
+                        size={16}
+                        color={isIncome ? colors.income : colors.expense}
+                      />
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.txTitle} numberOfLines={1}>
+                        {tx.counterparty || tx.note || tx.category}
+                      </Text>
+                      <Text style={styles.txMeta} numberOfLines={1}>
+                        {tx.category} ·{" "}
+                        {format(parseISO(tx.occurred_at), "dd MMM")}
+                      </Text>
+                    </View>
+                    <MoneyText
+                      paise={isIncome ? tx.amount_paise : -tx.amount_paise}
+                      tone={isIncome ? "income" : "expense"}
+                      showSign
+                      style={{ fontSize: 15 }}
+                    />
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </Card>
+        </View>
       </ScrollView>
 
       {user && (
         <TransactionModal
           visible={modalOpen}
-          mode="create"
+          mode={editingTx ? "edit" : "create"}
           userId={user.id}
+          transaction={editingTx}
           customCategories={categories}
           onClose={() => setModalOpen(false)}
           onSaved={() => void loadData()}
@@ -319,55 +422,48 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   container: {
-    padding: 16,
-    gap: 14,
+    paddingHorizontal: spacing.pageX,
+    paddingTop: 14,
     paddingBottom: 32,
+    gap: spacing.sectionGap,
   },
-  heroCard: {
-    backgroundColor: "#0B120B",
-    borderColor: "#2C402C",
-    gap: 14,
-  },
-  eyebrowRow: {
+  topHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    justifyContent: "space-between",
+    gap: 12,
   },
   eyebrow: {
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",
     letterSpacing: 1.4,
   },
-  greetingRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 8,
-  },
   greeting: {
     color: colors.text,
-    fontSize: 26,
+    fontSize: 27,
     fontWeight: "800",
+    letterSpacing: -0.6,
+    marginTop: 2,
   },
-  periodGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    backgroundColor: "#0F170F",
-    borderRadius: 16,
+  profilePill: {
+    borderRadius: radius.pill,
+  },
+  periodRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  periodPill: {
+    borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: "#2A3C2A",
-    padding: 4,
-  },
-  periodBtn: {
-    width: "48.8%",
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 15,
     paddingVertical: 8,
-    borderRadius: 12,
-    alignItems: "center",
   },
-  periodBtnActive: {
+  periodPillActive: {
     backgroundColor: colors.cream,
+    borderColor: colors.cream,
   },
   periodText: {
     color: colors.textMuted,
@@ -377,83 +473,124 @@ const styles = StyleSheet.create({
   periodTextActive: {
     color: colors.creamText,
   },
-  kpiHeader: {
+  heroCard: {
+    padding: 20,
+    gap: 14,
+  },
+  heroTopRow: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "center",
+    gap: 8,
   },
-  kpiLabel: {
-    color: colors.textSecondary,
+  heroLabel: {
+    color: colors.creamMuted,
     fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 1.2,
+    fontWeight: "800",
+    letterSpacing: 1.3,
   },
-  kpiIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "#15281F",
-    alignItems: "center",
-    justifyContent: "center",
+  heroAmount: {
+    fontSize: 36,
+    fontWeight: "900",
+    letterSpacing: -1,
   },
-  kpiSub: {
-    color: colors.textMuted,
-    fontSize: 12,
-  },
-  twoCol: {
+  heroStatsBar: {
     flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(16, 25, 16, 0.06)",
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     gap: 12,
   },
-  sectionHeader: {
+  heroStatCol: {
+    flex: 1,
+    gap: 3,
+  },
+  heroStatDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: "rgba(16, 25, 16, 0.14)",
+  },
+  statTagRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    gap: 5,
   },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: 17,
+  statTag: {
+    color: colors.creamMuted,
+    fontSize: 10,
     fontWeight: "800",
+    letterSpacing: 1,
   },
-  linkText: {
-    color: colors.accent,
-    fontSize: 13,
-    fontWeight: "700",
+  statVal: {
+    fontSize: 16,
+    fontWeight: "800",
+    letterSpacing: -0.3,
   },
-  mutedText: {
-    color: colors.textMuted,
-    fontSize: 13,
-    lineHeight: 19,
+  actionRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  sectionBlock: {
+    gap: 10,
   },
   catRow: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
   },
   catName: {
     color: colors.text,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  catPct: {
+    color: colors.textMuted,
     fontWeight: "600",
   },
   barTrack: {
-    height: 7,
+    height: 6,
     borderRadius: radius.pill,
-    backgroundColor: "#1C281C",
+    backgroundColor: colors.bgSubtle,
     overflow: "hidden",
   },
   barFill: {
     height: "100%",
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: colors.primaryBright,
+  },
+  listCard: {
+    paddingVertical: 6,
+    paddingHorizontal: 16,
+  },
+  emptyBox: {
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 20,
+  },
+  mutedText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "center",
   },
   txRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: 12,
-    paddingVertical: 8,
+    paddingVertical: 13,
   },
   txDivider: {
     borderTopWidth: 1,
-    borderTopColor: "#1C281C",
+    borderTopColor: colors.border,
+  },
+  txIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
   },
   txTitle: {
     color: colors.text,

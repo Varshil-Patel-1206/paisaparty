@@ -6,6 +6,7 @@ import {
   canModifyTargetMember,
   canPerformPartyAction,
 } from "@/lib/parties/permissions";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   createPartySchema,
@@ -396,6 +397,14 @@ export async function removeMemberAction(
   return { ok: true };
 }
 
+function isMissingRpcError(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  return (
+    err.code === "PGRST202" ||
+    Boolean(err.message?.toLowerCase().includes("could not find the function"))
+  );
+}
+
 export async function leavePartyAction(
   partyId: string,
 ): Promise<PartyActionResult> {
@@ -404,35 +413,144 @@ export async function leavePartyAction(
     return { ok: false, error: ctx.error };
   }
 
-  if (!canPerformPartyAction(ctx.party, ctx.role, "leave_party")) {
-    return {
-      ok: false,
-      error:
-        "Owners must transfer ownership to another active member before leaving.",
-    };
+  if (ctx.party.status !== "active") {
+    return { ok: false, error: "Archived Parties are read-only." };
   }
 
-  const { error } = await ctx.supabase
-    .from("party_members")
-    .update({ status: "left" })
-    .eq("party_id", ctx.party.id)
-    .eq("user_id", ctx.user.id);
+  const { error } = await ctx.supabase.rpc("leave_party_member", {
+    p_party_id: ctx.party.id,
+  });
 
   if (error) {
-    return { ok: false, error: error.message };
+    if (!isMissingRpcError(error)) {
+      return { ok: false, error: error.message };
+    }
+    if (!canPerformPartyAction(ctx.party, ctx.role, "leave_party")) {
+      return {
+        ok: false,
+        error:
+          "You are the only Owner. Add another Co-Owner or transfer ownership before leaving.",
+      };
+    }
+    const { error: leaveErr } = await ctx.supabase
+      .from("party_members")
+      .update({ status: "left" })
+      .eq("party_id", ctx.party.id)
+      .eq("user_id", ctx.user.id);
+    if (leaveErr) return { ok: false, error: leaveErr.message };
   }
-
-  await ctx.supabase.from("party_activity_logs").insert({
-    party_id: ctx.party.id,
-    actor_id: ctx.user.id,
-    action: "member.left",
-    entity_type: "party_member",
-    entity_id: ctx.user.id,
-    metadata: {},
-  });
 
   revalidatePath("/parties");
   revalidatePath(`/parties/${ctx.party.id}`);
+  return { ok: true };
+}
+
+export async function setCoOwnerAction(
+  partyId: string,
+  targetUserId: string,
+  makeOwner: boolean,
+): Promise<PartyActionResult> {
+  if (!uuidSchema.safeParse(targetUserId).success) {
+    return { ok: false, error: "Select a valid member." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "manage_co_owners")) {
+    return { ok: false, error: "Only an Owner can manage Party ownership." };
+  }
+
+  const { error } = await ctx.supabase.rpc("set_party_co_owner", {
+    p_party_id: ctx.party.id,
+    p_target_user_id: targetUserId,
+    p_make_owner: makeOwner,
+  });
+
+  if (error) {
+    if (!isMissingRpcError(error)) {
+      return { ok: false, error: error.message };
+    }
+    try {
+      const admin = createAdminClient();
+      if (!makeOwner) {
+        const { data: owners } = await admin
+          .from("party_members")
+          .select("user_id")
+          .eq("party_id", ctx.party.id)
+          .eq("status", "active")
+          .eq("role", "owner")
+          .neq("user_id", targetUserId);
+        if (!owners || owners.length === 0) {
+          return { ok: false, error: "A Party must keep at least one Owner." };
+        }
+        if (ctx.party.owner_id === targetUserId) {
+          await admin
+            .from("parties")
+            .update({ owner_id: owners[0].user_id })
+            .eq("id", ctx.party.id);
+        }
+      }
+      const { error: updErr } = await admin
+        .from("party_members")
+        .update({ role: makeOwner ? "owner" : "admin" })
+        .eq("party_id", ctx.party.id)
+        .eq("user_id", targetUserId)
+        .eq("status", "active");
+      if (updErr) return { ok: false, error: updErr.message };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : error.message,
+      };
+    }
+  }
+
+  revalidatePath("/parties");
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  return { ok: true };
+}
+
+export async function deletePartyAction(
+  partyId: string,
+): Promise<PartyActionResult> {
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (!canPerformPartyAction(ctx.party, ctx.role, "delete_party")) {
+    return { ok: false, error: "Only an Owner can delete this Party." };
+  }
+
+  const { error } = await ctx.supabase.rpc("delete_party", {
+    p_party_id: ctx.party.id,
+  });
+
+  if (error) {
+    if (!isMissingRpcError(error)) {
+      return { ok: false, error: error.message };
+    }
+    try {
+      const admin = createAdminClient();
+      const { error: delErr } = await admin
+        .from("parties")
+        .delete()
+        .eq("id", ctx.party.id);
+      if (delErr) return { ok: false, error: delErr.message };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : error.message,
+      };
+    }
+  }
+
+  revalidatePath("/parties");
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 

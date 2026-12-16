@@ -206,7 +206,7 @@ export function computePartyBalances(
   }
 
   for (const st of settlements) {
-    if (st.status === "reversed") continue;
+    if (st.status !== "reported" && st.status !== "confirmed") continue;
     allUserIds.add(st.payer_id);
     allUserIds.add(st.receiver_id);
     sentByMember.set(
@@ -395,7 +395,7 @@ export function buildMemberBalanceExplanation(
   let settlementsReceivedPaise = 0;
 
   for (const st of settlements) {
-    if (st.status === "reversed") continue;
+    if (st.status !== "reported" && st.status !== "confirmed") continue;
     if (st.payer_id !== userId && st.receiver_id !== userId) continue;
 
     const isPaid = st.payer_id === userId;
