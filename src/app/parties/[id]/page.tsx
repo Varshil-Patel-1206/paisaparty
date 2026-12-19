@@ -1,14 +1,12 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { format, formatDistanceToNow, parseISO } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Clock,
   Handshake,
-  History,
   ReceiptIndianRupee,
   Scale,
   Users,
@@ -17,7 +15,7 @@ import { UserSidebarCard } from "@/components/auth/user-sidebar-card";
 import { AppShell } from "@/components/layout/app-shell";
 import { PartyDetailSkeleton } from "@/components/layout/page-loading-shell";
 import { MoneyAmount } from "@/components/money/money-amount";
-import { BalanceInspector } from "@/components/parties/balance-inspector";
+import { DeleteRequestButtons } from "@/components/parties/delete-request-buttons";
 import { ExpenseFormDialog } from "@/components/parties/expense-form-dialog";
 import { ExpenseRowActions } from "@/components/parties/expense-row-actions";
 import { PartySubnav } from "@/components/parties/party-subnav";
@@ -35,6 +33,8 @@ import {
 } from "@/components/ui/card";
 import { requireOnboardedUser } from "@/lib/auth/session";
 import { formatPaise } from "@/lib/money/currency";
+import { getPendingPartyDeleteRequest } from "@/lib/parties/delete-queries";
+import { computePairwiseBalancesForUser } from "@/lib/parties/ledger-math";
 import { getPartyLedgerSummary } from "@/lib/parties/ledger-queries";
 import { canPerformPartyAction, ROLE_LABELS } from "@/lib/parties/permissions";
 import { getPartyWorkspace } from "@/lib/parties/queries";
@@ -43,60 +43,6 @@ export const metadata = {
   title: "Party Workspace",
 };
 
-function formatActivityLabel(
-  action: string,
-  metadata: Record<string, unknown>,
-): string {
-  switch (action) {
-    case "party.created":
-      return "created this Party";
-    case "invitation.sent":
-      return `invited @${String(metadata.invited_username ?? "user")} as ${String(metadata.role ?? "member")}`;
-    case "invitation.accepted":
-      return `joined the Party as ${String(metadata.role ?? "member")}`;
-    case "invitation.declined":
-      return "declined an invitation";
-    case "invitation.cancelled":
-      return "cancelled a pending invitation";
-    case "member.role_updated":
-      return `changed a member's role from ${String(metadata.from_role ?? "?")} to ${String(metadata.to_role ?? "?")}`;
-    case "member.removed":
-      return "removed a member";
-    case "member.left":
-      return "left the Party";
-    case "party.owner_added":
-      return `added @${String(metadata.username ?? "member")} as Co-Owner`;
-    case "party.owner_removed":
-      return `changed @${String(metadata.username ?? "member")} to Admin`;
-    case "party.ownership_transferred":
-      return "transferred Party ownership";
-    case "party.permissions_updated":
-      return "updated Party permissions";
-    case "party.archived":
-      return "archived this Party";
-    case "expense.created":
-      return `added "${String(metadata.title ?? "expense")}" (${formatPaise(Number(metadata.total_paise ?? 0))})`;
-    case "expense.updated":
-      return `updated "${String(metadata.title ?? "expense")}" (${formatPaise(Number(metadata.total_paise ?? 0))})`;
-    case "expense.archived":
-      return `archived "${String(metadata.title ?? "expense")}"`;
-    case "expense.restored":
-      return `restored "${String(metadata.title ?? "expense")}"`;
-    case "settlement.requested":
-      return `requested a settlement (${formatPaise(Number(metadata.amount_paise ?? 0))})`;
-    case "settlement.confirmed":
-      return `approved & completed settlement (${formatPaise(Number(metadata.amount_paise ?? 0))})`;
-    case "settlement.rejected":
-      return `declined a settlement (${formatPaise(Number(metadata.amount_paise ?? 0))})`;
-    case "settlement.recorded":
-      return `recorded a settlement (${formatPaise(Number(metadata.amount_paise ?? 0))})`;
-    case "settlement.reversed":
-      return `reversed a settlement (${formatPaise(Number(metadata.amount_paise ?? 0))})`;
-    default:
-      return action;
-  }
-}
-
 async function PartyAllInOneContent({
   params,
 }: {
@@ -104,14 +50,16 @@ async function PartyAllInOneContent({
 }) {
   const { user, profile } = await requireOnboardedUser();
   const { id } = await params;
-  const workspace = await getPartyWorkspace(id, user.id);
+  const [workspace, pendingDelete] = await Promise.all([
+    getPartyWorkspace(id, user.id),
+    getPendingPartyDeleteRequest(id),
+  ]);
 
   if (!workspace) {
     notFound();
   }
 
-  const { party, myRole, members, pendingInvitations, activityLogs } =
-    workspace;
+  const { party, myRole, members, pendingInvitations } = workspace;
   const memberIds = members.map((m) => m.profile.id);
   const memberById = new Map(members.map((m) => [m.profile.id, m.profile]));
 
@@ -121,12 +69,29 @@ async function PartyAllInOneContent({
   );
   const myNet = myBalance?.netPositionPaise ?? 0;
 
+  // Privacy-scoped: ONLY my direct balances with each other member
+  const myPairwiseBalances = computePairwiseBalancesForUser(
+    user.id,
+    memberIds,
+    ledger.expenses,
+    ledger.shares,
+    ledger.settlements,
+    ledger.payers,
+  );
+
   const canAdd = canPerformPartyAction(party, myRole, "add_expense");
   const canSettle = canPerformPartyAction(party, myRole, "record_settlement");
 
   const pendingSettlements = ledger.settlements.filter(
     (s) => s.status === "pending",
   );
+  const myDeleteApproval = pendingDelete?.approvals.find(
+    (a) => a.user_id === user.id,
+  );
+  const canRespondDelete =
+    myRole === "owner" &&
+    pendingDelete &&
+    myDeleteApproval?.decision !== "approved";
 
   return (
     <AppShell userSlot={<UserSidebarCard profile={profile} />}>
@@ -138,26 +103,44 @@ async function PartyAllInOneContent({
           memberCount={members.length}
         />
 
-        {!ledger.approvalsSchemaReady && (
-          <Card className="border-[#357D39]/40 bg-[#121D12]">
+        {pendingDelete && (
+          <Card className="border-[#FB7185]/45 bg-[#2A1419]">
             <CardHeader className="pb-2">
-              <div className="flex items-center gap-2.5 text-[#85BB65]">
-                <AlertTriangle className="size-5 shrink-0" aria-hidden="true" />
-                <CardTitle className="text-base text-[#F3F5F0]">
-                  Settlement Approvals Migration Needed (`0009_settlement_approvals.sql`)
+              <div className="flex items-center gap-2 text-[#FDA4AF]">
+                <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+                <CardTitle className="text-base text-[#FFE4E6]">
+                  Party Delete Request Pending
                 </CardTitle>
               </div>
+              <CardDescription className="text-[#FECDD3]/80">
+                Requested by @
+                {memberById.get(pendingDelete.request.requested_by)?.username ??
+                  "owner"}
+                . All active owners must approve before this Party is deleted.
+              </CardDescription>
             </CardHeader>
-            <CardContent className="text-sm text-[#C6D0C0]">
-              Run{" "}
-              <code className="rounded-md border border-[#2C402C] bg-[#0C130C] px-2 py-0.5 font-mono text-xs text-[#85BB65]">
-                supabase/migrations/0008_party_delete_multi_owner.sql
-              </code>{" "}
-              and{" "}
-              <code className="rounded-md border border-[#2C402C] bg-[#0C130C] px-2 py-0.5 font-mono text-xs text-[#85BB65]">
-                supabase/migrations/0009_settlement_approvals.sql
-              </code>{" "}
-              in Supabase SQL Editor for full settlement approval &amp; mobile delete support.
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {pendingDelete.approvals.map((ap) => (
+                  <span
+                    key={ap.id}
+                    className="rounded-full border border-[#FB7185]/35 bg-[#1C0D11] px-2.5 py-0.5 text-[11px] text-[#FFE4E6]"
+                  >
+                    {ap.decision === "approved"
+                      ? "✓"
+                      : ap.decision === "rejected"
+                        ? "✕"
+                        : "⏳"}{" "}
+                    @{memberById.get(ap.user_id)?.username ?? "owner"}
+                  </span>
+                ))}
+              </div>
+              {canRespondDelete && (
+                <DeleteRequestButtons
+                  partyId={party.id}
+                  requestId={pendingDelete.request.id}
+                />
+              )}
             </CardContent>
           </Card>
         )}
@@ -247,18 +230,18 @@ async function PartyAllInOneContent({
           </Card>
         </div>
 
-        {/* Pending Settlement Approvals Banner */}
+        {/* Pending Settlement Confirmations */}
         {pendingSettlements.length > 0 && (
           <Card className="border-[#85BB65]/40 bg-[#111E11]">
             <CardHeader className="border-b border-[#1C281C] pb-4">
               <div className="flex items-center gap-2">
                 <Clock className="size-4 text-[#85BB65]" aria-hidden="true" />
                 <CardTitle className="text-base">
-                  Settlements Waiting for Approval ({pendingSettlements.length})
+                  Settlements Waiting for Confirmation ({pendingSettlements.length})
                 </CardTitle>
               </div>
               <CardDescription>
-                Balances update only after the other split members confirm.
+                Balances update only after the receiver confirms they got the money.
               </CardDescription>
             </CardHeader>
             <CardContent className="divide-y divide-[#1C281C] pt-4">
@@ -268,6 +251,7 @@ async function PartyAllInOneContent({
                 const approvals = ledger.approvalsBySettlement[st.id] ?? [];
                 const myApproval = approvals.find((a) => a.user_id === user.id);
                 const needsMyApproval = myApproval?.decision === "pending";
+                const isReceiver = st.receiver_id === user.id;
 
                 return (
                   <div
@@ -277,16 +261,16 @@ async function PartyAllInOneContent({
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-[#F3F5F0]">
-                          @{payer?.username ?? "member"}{" "}
-                          <span className="text-[#85BB65]">paid</span> @
-                          {receiver?.username ?? "member"}
+                          {isReceiver
+                            ? `Did you receive payment from @${payer?.username ?? "member"}?`
+                            : `@${payer?.username ?? "member"} → @${receiver?.username ?? "member"}`}
                         </span>
                         <MoneyAmount
                           paise={st.amount_paise}
                           tone="settled"
                           className="text-sm font-bold"
                         />
-                        <Badge variant="pending">Pending approval</Badge>
+                        <Badge variant="pending">Pending confirmation</Badge>
                       </div>
                       <p className="text-xs text-[#93A190]">
                         {format(parseISO(st.settled_at), "dd MMM yyyy")}
@@ -302,11 +286,11 @@ async function PartyAllInOneContent({
                                 className="inline-flex items-center gap-1 rounded-full border border-[#263626] bg-[#0C130C] px-2.5 py-0.5 text-[11px] text-[#C6D0C0]"
                               >
                                 {ap.decision === "approved"
-                                  ? "✓"
+                                  ? "✓ Confirmed"
                                   : ap.decision === "rejected"
-                                    ? "✕"
-                                    : "⏳"}{" "}
-                                @{u?.username ?? "member"}
+                                    ? "✕ Declined"
+                                    : "⏳ Waiting"}{" "}
+                                · @{u?.username ?? "member"}
                               </span>
                             );
                           })}
@@ -327,92 +311,90 @@ async function PartyAllInOneContent({
           </Card>
         )}
 
-        {/* Who Owes Whom (Always Visible Right Here) */}
+        {/* Privacy-Scoped: Your Individual Balance With Each Member */}
         <Card>
           <CardHeader className="border-b border-[#1C281C] pb-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Scale className="size-4 text-[#85BB65]" aria-hidden="true" />
-                <CardTitle>Who Owes Whom</CardTitle>
+                <CardTitle>Your Balances With Members</CardTitle>
               </div>
-              <Badge variant="outline">
-                {ledger.computation.transfers.length}{" "}
-                {ledger.computation.transfers.length === 1
-                  ? "payment"
-                  : "payments"}{" "}
-                needed
-              </Badge>
+              <Badge variant="outline">Only visible to you</Badge>
             </div>
             <CardDescription>
-              Tap &ldquo;Settle up&rdquo; beside any amount after paying via
-              UPI or cash.
+              See exactly how much each member owes you or how much you owe them.
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-4">
-            {ledger.computation.transfers.length === 0 ? (
-              <div className="flex items-center gap-2.5 rounded-2xl border border-[#263626] bg-[#0C130C] px-4 py-3 text-sm text-[#85BB65]">
-                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                <span>Everyone is settled up right now!</span>
+            {myPairwiseBalances.length === 0 ? (
+              <div className="flex items-center gap-2.5 rounded-2xl border border-[#263626] bg-[#0C130C] px-4 py-3 text-sm text-[#93A190]">
+                <Users className="size-4 shrink-0 text-[#85BB65]" aria-hidden="true" />
+                <span>Invite friends to start tracking individual balances.</span>
               </div>
             ) : (
               <ul className="divide-y divide-[#1C281C]">
-                {ledger.computation.transfers.map((tr) => {
-                  const debtor = memberById.get(tr.fromUserId);
-                  const creditor = memberById.get(tr.toUserId);
-                  const involvesMe =
-                    tr.fromUserId === user.id || tr.toUserId === user.id;
+                {myPairwiseBalances.map(({ otherUserId, netPaise }) => {
+                  const other = memberById.get(otherUserId);
+                  const owesMe = netPaise > 0;
+                  const iOwe = netPaise < 0;
+                  const absAmount = Math.abs(netPaise);
 
                   return (
                     <li
-                      key={`${tr.fromUserId}-${tr.toUserId}`}
+                      key={otherUserId}
                       className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
                     >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-[#F3F5F0]">
-                          {debtor?.display_name ?? "Member"}
-                        </span>
-                        <ArrowRight
-                          className="size-3.5 text-[#85BB65]"
-                          aria-hidden="true"
-                        />
-                        <span className="text-sm font-semibold text-[#F3F5F0]">
-                          {creditor?.display_name ?? "Member"}
-                        </span>
-                        {involvesMe && (
-                          <Badge
-                            variant={
-                              tr.fromUserId === user.id ? "owe" : "owed"
-                            }
-                          >
-                            {tr.fromUserId === user.id ? "You pay" : "Pays you"}
-                          </Badge>
-                        )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#F3F5F0]">
+                          {other?.display_name ?? "Member"}{" "}
+                          <span className="font-mono text-xs font-normal text-[#93A190]">
+                            @{other?.username ?? "member"}
+                          </span>
+                        </p>
+                        <p
+                          className={
+                            owesMe
+                              ? "text-xs font-medium text-[#34D399]"
+                              : iOwe
+                                ? "text-xs font-medium text-[#FB7185]"
+                                : "text-xs text-[#93A190]"
+                          }
+                        >
+                          {owesMe
+                            ? "Owes you"
+                            : iOwe
+                              ? "You owe"
+                              : "All settled up"}
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <MoneyAmount
-                          paise={tr.amountPaise}
-                          tone={
-                            tr.fromUserId === user.id
-                              ? "owe"
-                              : tr.toUserId === user.id
-                                ? "owed"
-                                : "neutral"
-                          }
-                          className="text-base font-bold"
-                        />
-                        {canSettle && ledger.settlementsSchemaReady && (
-                          <RecordSettlementDialog
-                            partyId={party.id}
-                            currentUserId={user.id}
-                            members={members}
-                            defaultPayerId={tr.fromUserId}
-                            defaultReceiverId={tr.toUserId}
-                            defaultAmountPaise={tr.amountPaise}
-                            triggerLabel="Settle up"
-                            triggerVariant="cream"
-                            triggerSize="sm"
-                          />
+                        {netPaise === 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#263626] bg-[#0C130C] px-2.5 py-1 text-xs font-medium text-[#85BB65]">
+                            <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                            ₹0.00
+                          </span>
+                        ) : (
+                          <>
+                            <MoneyAmount
+                              paise={absAmount}
+                              tone={owesMe ? "owed" : "owe"}
+                              className="text-base font-bold"
+                            />
+                            {canSettle && ledger.settlementsSchemaReady && (
+                              <RecordSettlementDialog
+                                partyId={party.id}
+                                currentUserId={user.id}
+                                members={members}
+                                defaultPayerId={iOwe ? user.id : otherUserId}
+                                defaultReceiverId={iOwe ? otherUserId : user.id}
+                                defaultAmountPaise={absAmount}
+                                triggerLabel="Settle up"
+                                triggerVariant="cream"
+                                triggerSize="sm"
+                              />
+                            )}
+                          </>
                         )}
                       </div>
                     </li>
@@ -647,86 +629,48 @@ async function PartyAllInOneContent({
           </Card>
         </div>
 
-        {/* Inspect Member Math + Activity */}
-        <BalanceInspector
-          currentUserId={user.id}
-          members={members}
-          explanationsByUser={ledger.explanationsByUser}
-        />
-
-        <div className="grid gap-6 lg:grid-cols-12">
-          <Card className="lg:col-span-5">
-            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-[#1C281C] pb-4">
-              <div>
-                <CardTitle className="text-base">People</CardTitle>
-                <CardDescription>Co-owners, admins &amp; members</CardDescription>
-              </div>
+        {/* People Preview (Recent Activity moved to dedicated Log tab) */}
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-[#1C281C] pb-4">
+            <div>
+              <CardTitle className="text-base">People</CardTitle>
+              <CardDescription>Co-owners, admins &amp; members</CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
               <Button variant="ghost" size="sm" asChild>
+                <Link href={`/parties/${party.id}/log`}>View Log</Link>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
                 <Link href={`/parties/${party.id}/members`}>
                   Manage
                   <Users className="size-4" aria-hidden="true" />
                 </Link>
               </Button>
-            </CardHeader>
-            <CardContent className="divide-y divide-[#1C281C] pt-4">
-              {members.map(({ membership, profile: mProfile }) => (
-                <div
-                  key={membership.id}
-                  className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-[#F3F5F0]">
-                      {mProfile.display_name}
-                    </p>
-                    <p className="font-mono text-xs text-[#93A190]">
-                      @{mProfile.username}
-                    </p>
-                  </div>
-                  <Badge
-                    variant={membership.role === "owner" ? "settled" : "outline"}
-                  >
-                    {ROLE_LABELS[membership.role]}
-                  </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="grid gap-3 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            {members.map(({ membership, profile: mProfile }) => (
+              <div
+                key={membership.id}
+                className="flex items-center justify-between rounded-xl border border-[#1C281C] bg-[#0C130C] px-3.5 py-2.5"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-[#F3F5F0]">
+                    {mProfile.display_name}
+                  </p>
+                  <p className="font-mono text-xs text-[#93A190]">
+                    @{mProfile.username}
+                  </p>
                 </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          <Card className="lg:col-span-7">
-            <CardHeader className="border-b border-[#1C281C] pb-4">
-              <div className="flex items-center gap-2">
-                <History className="size-4 text-[#357D39]" aria-hidden="true" />
-                <CardTitle className="text-base">Recent Activity</CardTitle>
+                <Badge
+                  variant={membership.role === "owner" ? "settled" : "outline"}
+                >
+                  {ROLE_LABELS[membership.role]}
+                </Badge>
               </div>
-            </CardHeader>
-            <CardContent className="pt-4">
-              {activityLogs.length === 0 ? (
-                <p className="text-sm text-[#93A190]">No activity recorded yet.</p>
-              ) : (
-                <ul className="divide-y divide-[#1C281C]">
-                  {activityLogs.map(({ log, actor }) => (
-                    <li
-                      key={log.id}
-                      className="flex items-center justify-between gap-3 py-2.5 text-sm first:pt-0 last:pb-0"
-                    >
-                      <p className="text-xs text-[#C6D0C0]">
-                        <span className="font-semibold text-[#F3F5F0]">
-                          @{actor?.username ?? "system"}
-                        </span>{" "}
-                        {formatActivityLabel(log.action, log.metadata)}
-                      </p>
-                      <span className="shrink-0 text-[11px] text-[#93A190]">
-                        {formatDistanceToNow(new Date(log.created_at), {
-                          addSuffix: true,
-                        })}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+            ))}
+          </CardContent>
+        </Card>
       </div>
     </AppShell>
   );

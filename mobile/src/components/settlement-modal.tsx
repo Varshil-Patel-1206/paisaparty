@@ -150,9 +150,10 @@ export function SettlementModal({
               <Text style={styles.infoText}>
                 Starts as{" "}
                 <Text style={{ fontWeight: "700", color: colors.text }}>
-                  Pending approval
+                  Pending confirmation
                 </Text>
-                . Balances update only after the other split members approve.
+                . Balances update only after the receiver confirms they got the
+                money.
               </Text>
             </View>
 

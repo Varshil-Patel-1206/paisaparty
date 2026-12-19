@@ -8,7 +8,7 @@ import type { Party, PartyRole } from "@/types/database";
 interface PartySubnavProps {
   party: Party;
   myRole: PartyRole;
-  activeTab: "overview" | "expenses" | "balances" | "settlements" | "members";
+  activeTab: "overview" | "expenses" | "balances" | "settlements" | "members" | "log";
   memberCount: number;
 }
 
@@ -19,6 +19,8 @@ export function PartySubnav({
   memberCount,
 }: PartySubnavProps) {
   const isMembersTab = activeTab === "members";
+  const isLogTab = activeTab === "log";
+  const isMainTab = !isMembersTab && !isLogTab;
 
   return (
     <div className="space-y-5">
@@ -67,12 +69,12 @@ export function PartySubnav({
           href={`/parties/${party.id}`}
           className={cn(
             "inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-all sm:text-sm",
-            !isMembersTab
+            isMainTab
               ? "bg-[#EEF2E6] font-semibold text-[#111B11] shadow-xs"
               : "text-[#93A190] hover:text-[#F3F5F0]",
           )}
         >
-          Everything (Splits &amp; Balances)
+          Splits &amp; Settle
         </Link>
         <Link
           href={`/parties/${party.id}/members`}
@@ -83,7 +85,18 @@ export function PartySubnav({
               : "text-[#93A190] hover:text-[#F3F5F0]",
           )}
         >
-          People &amp; Settings ({memberCount})
+          People ({memberCount})
+        </Link>
+        <Link
+          href={`/parties/${party.id}/log`}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-all sm:text-sm",
+            isLogTab
+              ? "bg-[#EEF2E6] font-semibold text-[#111B11] shadow-xs"
+              : "text-[#93A190] hover:text-[#F3F5F0]",
+          )}
+        >
+          Log
         </Link>
       </nav>
     </div>

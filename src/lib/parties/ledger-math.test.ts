@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildMemberBalanceExplanation,
   computeEqualShares,
+  computePairwiseBalancesForUser,
   computePartyBalances,
   validateFixedShares,
   validateMultiPayers,
@@ -245,5 +246,87 @@ describe("computePartyBalances (PRD §19 scenarios)", () => {
     expect(result.transfers).toEqual([
       { fromUserId: "varshil", toUserId: "jade", amountPaise: 50000 },
     ]);
+  });
+});
+
+describe("computePairwiseBalancesForUser", () => {
+  it("shows exact per-person balances including multi-payer hostel bill and confirmed settlements", () => {
+    const members = ["me", "b", "c", "d"];
+    const expenses = [
+      {
+        id: "bill",
+        payer_id: "me",
+        total_paise: 200000, // ₹2,000 electricity bill
+        archived_at: null,
+      },
+      {
+        id: "lunch",
+        payer_id: "b",
+        total_paise: 60000, // ₹600 lunch paid by b for b & c (me not included)
+        archived_at: null,
+      },
+    ];
+    const shares = [
+      { expense_id: "bill", user_id: "me", share_paise: 50000 },
+      { expense_id: "bill", user_id: "b", share_paise: 50000 },
+      { expense_id: "bill", user_id: "c", share_paise: 50000 },
+      { expense_id: "bill", user_id: "d", share_paise: 50000 },
+      { expense_id: "lunch", user_id: "b", share_paise: 30000 },
+      { expense_id: "lunch", user_id: "c", share_paise: 30000 },
+    ];
+    const payers = [
+      { expense_id: "bill", user_id: "me", paid_paise: 150000 },
+      { expense_id: "bill", user_id: "b", paid_paise: 50000 },
+      { expense_id: "lunch", user_id: "b", paid_paise: 60000 },
+    ];
+    const settlements = [
+      // c paid me ₹200 confirmed; d paid me ₹500 pending (ignored!)
+      {
+        payer_id: "c",
+        receiver_id: "me",
+        amount_paise: 20000,
+        status: "confirmed" as const,
+      },
+      {
+        payer_id: "d",
+        receiver_id: "me",
+        amount_paise: 50000,
+        status: "pending" as const,
+      },
+    ];
+
+    const myPairs = computePairwiseBalancesForUser(
+      "me",
+      members,
+      expenses,
+      shares,
+      settlements,
+      payers,
+    );
+    const byOther = Object.fromEntries(
+      myPairs.map((p) => [p.otherUserId, p.netPaise]),
+    );
+
+    // me gets ₹500 from d (pending ignored), ₹300 from c (₹500 - ₹200), ₹0 from b
+    expect(byOther).toEqual({ d: 50000, c: 30000, b: 0 });
+
+    const bPairs = computePairwiseBalancesForUser(
+      "b",
+      members,
+      expenses,
+      shares,
+      settlements,
+      payers,
+    );
+    const bByOther = Object.fromEntries(
+      bPairs.map((p) => [p.otherUserId, p.netPaise]),
+    );
+    // b sees ONLY their own balances: c owes b ₹300 (lunch), me & d are ₹0
+    expect(bByOther).toEqual({ c: 30000, d: 0, me: 0 });
+
+    // Invariant: sum of pairwise balances === overall netPositionPaise
+    const summary = computePartyBalances(members, expenses, shares, settlements, payers);
+    const myNet = summary.memberBalances.find((m) => m.userId === "me")!.netPositionPaise;
+    expect(myPairs.reduce((acc, p) => acc + p.netPaise, 0)).toBe(myNet);
   });
 });

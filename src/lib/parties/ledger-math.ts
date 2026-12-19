@@ -301,6 +301,166 @@ export function computePartyBalances(
   };
 }
 
+export interface PairwiseMemberBalance {
+  otherUserId: string;
+  /**
+   * Positive (+X): otherUserId owes currentUserId ₹X.
+   * Negative (-X): currentUserId owes otherUserId ₹X.
+   * Zero (0): settled up with this person.
+   */
+  netPaise: number;
+}
+
+/**
+ * Privacy-scoped pairwise balance calculation for a single user (`currentUserId`).
+ * Shows exactly how much each other member owes `currentUserId` (positive)
+ * or how much `currentUserId` owes them (negative), without revealing
+ * third-party debts between other members.
+ *
+ * Invariant: sum(result.map(r => r.netPaise)) === currentUser's netPositionPaise.
+ */
+export function computePairwiseBalancesForUser(
+  currentUserId: string,
+  memberIds: string[],
+  expenses: Pick<
+    PartyExpense,
+    "id" | "payer_id" | "total_paise" | "archived_at"
+  >[],
+  shares: Pick<ExpenseShare, "expense_id" | "user_id" | "share_paise">[],
+  settlements: Pick<
+    Settlement,
+    "payer_id" | "receiver_id" | "amount_paise" | "status"
+  >[] = [],
+  expensePayers: Pick<
+    ExpensePayer,
+    "expense_id" | "user_id" | "paid_paise"
+  >[] = [],
+): PairwiseMemberBalance[] {
+  const pairNet = new Map<string, number>();
+
+  for (const uid of memberIds) {
+    if (uid !== currentUserId) {
+      pairNet.set(uid, 0);
+    }
+  }
+
+  const sharesByExpense = new Map<
+    string,
+    Pick<ExpenseShare, "user_id" | "share_paise">[]
+  >();
+  for (const s of shares) {
+    const list = sharesByExpense.get(s.expense_id) ?? [];
+    list.push(s);
+    sharesByExpense.set(s.expense_id, list);
+  }
+
+  const payersByExpense = new Map<
+    string,
+    Pick<ExpensePayer, "user_id" | "paid_paise">[]
+  >();
+  for (const p of expensePayers) {
+    const list = payersByExpense.get(p.expense_id) ?? [];
+    list.push(p);
+    payersByExpense.set(p.expense_id, list);
+  }
+
+  for (const exp of expenses) {
+    if (exp.archived_at) continue;
+
+    const deltas = new Map<string, number>();
+    const multiRows = payersByExpense.get(exp.id);
+    if (multiRows && multiRows.length > 0) {
+      for (const p of multiRows) {
+        deltas.set(p.user_id, (deltas.get(p.user_id) ?? 0) + p.paid_paise);
+      }
+    } else {
+      deltas.set(
+        exp.payer_id,
+        (deltas.get(exp.payer_id) ?? 0) + exp.total_paise,
+      );
+    }
+
+    const expShares = sharesByExpense.get(exp.id) ?? [];
+    for (const s of expShares) {
+      deltas.set(s.user_id, (deltas.get(s.user_id) ?? 0) - s.share_paise);
+    }
+
+    const creditors: Array<{ userId: string; remaining: number }> = [];
+    const debtors: Array<{ userId: string; remaining: number }> = [];
+
+    for (const [uid, delta] of deltas.entries()) {
+      if (uid !== currentUserId && !pairNet.has(uid)) {
+        pairNet.set(uid, 0);
+      }
+      if (delta > 0) creditors.push({ userId: uid, remaining: delta });
+      else if (delta < 0) debtors.push({ userId: uid, remaining: -delta });
+    }
+
+    creditors.sort(
+      (a, b) => b.remaining - a.remaining || a.userId.localeCompare(b.userId),
+    );
+    debtors.sort(
+      (a, b) => b.remaining - a.remaining || a.userId.localeCompare(b.userId),
+    );
+
+    let di = 0;
+    let ci = 0;
+    while (di < debtors.length && ci < creditors.length) {
+      const debtor = debtors[di];
+      const creditor = creditors[ci];
+      const amount = Math.min(debtor.remaining, creditor.remaining);
+
+      if (amount > 0) {
+        if (creditor.userId === currentUserId && debtor.userId !== currentUserId) {
+          pairNet.set(
+            debtor.userId,
+            (pairNet.get(debtor.userId) ?? 0) + amount,
+          );
+        } else if (
+          debtor.userId === currentUserId &&
+          creditor.userId !== currentUserId
+        ) {
+          pairNet.set(
+            creditor.userId,
+            (pairNet.get(creditor.userId) ?? 0) - amount,
+          );
+        }
+      }
+
+      debtor.remaining -= amount;
+      creditor.remaining -= amount;
+      if (debtor.remaining === 0) di += 1;
+      if (creditor.remaining === 0) ci += 1;
+    }
+  }
+
+  for (const st of settlements) {
+    if (st.status !== "reported" && st.status !== "confirmed") continue;
+    if (st.payer_id === currentUserId && st.receiver_id !== currentUserId) {
+      pairNet.set(
+        st.receiver_id,
+        (pairNet.get(st.receiver_id) ?? 0) + st.amount_paise,
+      );
+    } else if (
+      st.receiver_id === currentUserId &&
+      st.payer_id !== currentUserId
+    ) {
+      pairNet.set(
+        st.payer_id,
+        (pairNet.get(st.payer_id) ?? 0) - st.amount_paise,
+      );
+    }
+  }
+
+  return Array.from(pairNet.entries())
+    .map(([otherUserId, netPaise]) => ({ otherUserId, netPaise }))
+    .sort((a, b) => {
+      const diff = Math.abs(b.netPaise) - Math.abs(a.netPaise);
+      if (diff !== 0) return diff;
+      return a.otherUserId.localeCompare(b.otherUserId);
+    });
+}
+
 export interface ExpenseContributionLine {
   expenseId: string;
   title: string;

@@ -21,6 +21,8 @@ export interface PartyActionResult<T = undefined> {
   ok: boolean;
   error?: string;
   data?: T;
+  status?: "deleted" | "pending_approval" | "pending" | "rejected";
+  message?: string;
 }
 
 const uuidSchema = z.string().uuid("Invalid identifier.");
@@ -429,15 +431,52 @@ export async function leavePartyAction(
       return {
         ok: false,
         error:
-          "You are the only Owner. Add another Co-Owner or transfer ownership before leaving.",
+          "You are the only Owner. Add another Co-Owner or transfer ownership before leaving, or delete the Party.",
       };
     }
-    const { error: leaveErr } = await ctx.supabase
-      .from("party_members")
-      .update({ status: "left" })
-      .eq("party_id", ctx.party.id)
-      .eq("user_id", ctx.user.id);
-    if (leaveErr) return { ok: false, error: leaveErr.message };
+    try {
+      const admin = createAdminClient();
+      if (ctx.role === "owner") {
+        const { data: otherOwners } = await admin
+          .from("party_members")
+          .select("user_id")
+          .eq("party_id", ctx.party.id)
+          .eq("status", "active")
+          .eq("role", "owner")
+          .neq("user_id", ctx.user.id)
+          .order("joined_at", { ascending: true })
+          .limit(1);
+        if (!otherOwners || otherOwners.length === 0) {
+          return {
+            ok: false,
+            error:
+              "You are the only Owner. Add another Co-Owner or transfer ownership before leaving, or delete the Party.",
+          };
+        }
+        if (ctx.party.owner_id === ctx.user.id) {
+          await admin
+            .from("parties")
+            .update({ owner_id: otherOwners[0].user_id })
+            .eq("id", ctx.party.id);
+        }
+      }
+      const { error: leaveErr } = await admin
+        .from("party_members")
+        .update({
+          status: "left",
+          role: ctx.role === "owner" ? "admin" : ctx.role,
+        })
+        .eq("party_id", ctx.party.id)
+        .eq("user_id", ctx.user.id);
+      if (leaveErr) return { ok: false, error: leaveErr.message };
+    } catch {
+      const { error: leaveErr } = await ctx.supabase
+        .from("party_members")
+        .update({ status: "left" })
+        .eq("party_id", ctx.party.id)
+        .eq("user_id", ctx.user.id);
+      if (leaveErr) return { ok: false, error: leaveErr.message };
+    }
   }
 
   revalidatePath("/parties");
@@ -526,7 +565,7 @@ export async function deletePartyAction(
     return { ok: false, error: "Only an Owner can delete this Party." };
   }
 
-  const { error } = await ctx.supabase.rpc("delete_party", {
+  const { data: rpcResult, error } = await ctx.supabase.rpc("delete_party", {
     p_party_id: ctx.party.id,
   });
 
@@ -536,11 +575,72 @@ export async function deletePartyAction(
     }
     try {
       const admin = createAdminClient();
-      const { error: delErr } = await admin
-        .from("parties")
-        .delete()
-        .eq("id", ctx.party.id);
-      if (delErr) return { ok: false, error: delErr.message };
+      const { data: owners } = await admin
+        .from("party_members")
+        .select("user_id")
+        .eq("party_id", ctx.party.id)
+        .eq("status", "active")
+        .eq("role", "owner");
+
+      const activeOwners = owners ?? [];
+      if (activeOwners.length <= 1) {
+        const { error: delErr } = await admin
+          .from("parties")
+          .delete()
+          .eq("id", ctx.party.id);
+        if (delErr) return { ok: false, error: delErr.message };
+
+        revalidatePath("/parties");
+        revalidatePath("/dashboard");
+        return { ok: true, status: "deleted" };
+      }
+
+      // Multiple active owners: create unanimous delete approval request
+      const { data: existing } = await admin
+        .from("party_delete_requests")
+        .select("id")
+        .eq("party_id", ctx.party.id)
+        .eq("status", "pending")
+        .maybeSingle();
+
+      if (!existing) {
+        const { data: reqRow, error: reqErr } = await admin
+          .from("party_delete_requests")
+          .insert({
+            party_id: ctx.party.id,
+            requested_by: ctx.user.id,
+            status: "pending",
+          })
+          .select("id")
+          .single();
+
+        if (reqErr || !reqRow) {
+          return {
+            ok: false,
+            error:
+              "Multiple owners must approve deleting this Party. Please try again after setup completes.",
+          };
+        }
+
+        const nowIso = new Date().toISOString();
+        await admin.from("party_delete_approvals").insert(
+          activeOwners.map((o) => ({
+            request_id: reqRow.id,
+            user_id: o.user_id,
+            decision: o.user_id === ctx.user.id ? "approved" : "pending",
+            decided_at: o.user_id === ctx.user.id ? nowIso : null,
+          })),
+        );
+      }
+
+      revalidatePath(`/parties/${ctx.party.id}`);
+      revalidatePath(`/parties/${ctx.party.id}/members`);
+      return {
+        ok: true,
+        status: "pending_approval",
+        message:
+          "Delete request sent. Every owner must approve before this Party is removed.",
+      };
     } catch (e) {
       return {
         ok: false,
@@ -551,7 +651,142 @@ export async function deletePartyAction(
 
   revalidatePath("/parties");
   revalidatePath("/dashboard");
-  return { ok: true };
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+
+  if (rpcResult === "pending_approval") {
+    return {
+      ok: true,
+      status: "pending_approval",
+      message:
+        "Delete request sent. Every owner must approve before this Party is removed.",
+    };
+  }
+  return { ok: true, status: "deleted" };
+}
+
+export async function respondToPartyDeleteAction(
+  partyId: string,
+  requestId: string,
+  approve: boolean,
+): Promise<PartyActionResult> {
+  if (!uuidSchema.safeParse(requestId).success) {
+    return { ok: false, error: "Invalid delete request." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (ctx.role !== "owner") {
+    return {
+      ok: false,
+      error: "Only an active Owner can respond to delete requests.",
+    };
+  }
+
+  const { data: rpcStatus, error } = await ctx.supabase.rpc(
+    "respond_to_party_delete",
+    {
+      p_request_id: requestId,
+      p_approve: approve,
+    },
+  );
+
+  if (error) {
+    if (!isMissingRpcError(error)) {
+      return { ok: false, error: error.message };
+    }
+    try {
+      const admin = createAdminClient();
+      const nowIso = new Date().toISOString();
+      await admin.from("party_delete_approvals").upsert(
+        {
+          request_id: requestId,
+          user_id: ctx.user.id,
+          decision: approve ? "approved" : "rejected",
+          decided_at: nowIso,
+        },
+        { onConflict: "request_id,user_id" },
+      );
+
+      if (!approve) {
+        await admin
+          .from("party_delete_requests")
+          .update({ status: "rejected" })
+          .eq("id", requestId);
+        revalidatePath(`/parties/${ctx.party.id}`);
+        revalidatePath(`/parties/${ctx.party.id}/members`);
+        return {
+          ok: true,
+          status: "rejected",
+          message: "Delete request declined. The Party was kept.",
+        };
+      }
+
+      const [ownersRes, approvalsRes] = await Promise.all([
+        admin
+          .from("party_members")
+          .select("user_id")
+          .eq("party_id", ctx.party.id)
+          .eq("role", "owner")
+          .eq("status", "active"),
+        admin
+          .from("party_delete_approvals")
+          .select("user_id, decision")
+          .eq("request_id", requestId),
+      ]);
+
+      const approvedSet = new Set(
+        (approvalsRes.data ?? [])
+          .filter((a) => a.decision === "approved")
+          .map((a) => a.user_id),
+      );
+      const remaining = (ownersRes.data ?? []).filter(
+        (o) => !approvedSet.has(o.user_id),
+      );
+
+      if (remaining.length === 0) {
+        await admin.from("parties").delete().eq("id", ctx.party.id);
+        revalidatePath("/parties");
+        revalidatePath("/dashboard");
+        return { ok: true, status: "deleted" };
+      }
+
+      revalidatePath(`/parties/${ctx.party.id}`);
+      revalidatePath(`/parties/${ctx.party.id}/members`);
+      return {
+        ok: true,
+        status: "pending",
+        message: "Approved. Waiting for the remaining owners to confirm.",
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : error.message,
+      };
+    }
+  }
+
+  revalidatePath("/parties");
+  revalidatePath("/dashboard");
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+
+  if (rpcStatus === "deleted") return { ok: true, status: "deleted" };
+  if (rpcStatus === "rejected") {
+    return {
+      ok: true,
+      status: "rejected",
+      message: "Delete request declined. The Party was kept.",
+    };
+  }
+  return {
+    ok: true,
+    status: "pending",
+    message: "Approved. Waiting for the remaining owners to confirm.",
+  };
 }
 
 export async function transferOwnershipAction(

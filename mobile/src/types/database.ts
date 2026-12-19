@@ -146,3 +146,26 @@ export interface SettlementApproval {
   decided_at: string | null;
   created_at: string;
 }
+
+export type PartyDeleteRequestStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "cancelled";
+
+export interface PartyDeleteRequest {
+  id: string;
+  party_id: string;
+  requested_by: string;
+  status: PartyDeleteRequestStatus;
+  created_at: string;
+}
+
+export interface PartyDeleteApproval {
+  id: string;
+  request_id: string;
+  user_id: string;
+  decision: SettlementApprovalDecision;
+  decided_at: string | null;
+  created_at: string;
+}

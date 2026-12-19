@@ -649,9 +649,9 @@ export function MembersManagement({
               {canDeleteParty && confirmDelete && (
                 <div className="space-y-3 rounded-2xl border border-[#FB7185]/40 bg-[#31151B] p-4">
                   <p className="text-xs font-medium text-[#FDA4AF]">
-                    Permanently delete &ldquo;{party.name}&rdquo;? This removes
-                    all expenses, splits, settlements, and invites for all
-                    members and cannot be undone.
+                    {activeOwnerCount > 1
+                      ? `Request to delete "${party.name}"? All ${activeOwnerCount} active owners must approve before the Party is permanently removed.`
+                      : `Permanently delete "${party.name}"? This removes all expenses, splits, settlements, and invites for all members and cannot be undone.`}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button
@@ -659,14 +659,32 @@ export function MembersManagement({
                       variant="destructive"
                       size="sm"
                       disabled={busyKey === "delete-party"}
-                      onClick={() =>
-                        runAction(
-                          "delete-party",
-                          () => deletePartyAction(party.id),
-                          "Party permanently deleted.",
-                          "/parties",
-                        )
-                      }
+                      onClick={async () => {
+                        setBusyKey("delete-party");
+                        setFeedback(null);
+                        const res = await deletePartyAction(party.id);
+                        setBusyKey(null);
+                        setConfirmDelete(false);
+                        if (!res.ok) {
+                          setFeedback({
+                            type: "error",
+                            message: res.error ?? "Could not delete Party.",
+                          });
+                          return;
+                        }
+                        if (res.status === "pending_approval") {
+                          setFeedback({
+                            type: "success",
+                            message:
+                              res.message ??
+                              "Delete request sent. Every owner must approve before this Party is deleted.",
+                          });
+                          router.refresh();
+                          return;
+                        }
+                        router.push("/parties");
+                        router.refresh();
+                      }}
                     >
                       {busyKey === "delete-party" ? (
                         <Loader2
