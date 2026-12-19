@@ -512,6 +512,18 @@ export default function PartyWorkspaceScreen() {
     ]);
   }
 
+  function isMissingRpcError(
+    error: { code?: string; message?: string } | null,
+  ) {
+    if (!error) return false;
+    const msg = error.message ?? "";
+    return (
+      error.code === "PGRST202" ||
+      msg.includes("Could not find the function") ||
+      msg.includes("schema cache")
+    );
+  }
+
   async function toggleCoOwner(
     targetUserId: string,
     username: string,
@@ -524,7 +536,14 @@ export default function PartyWorkspaceScreen() {
       p_make_owner: makeOwner,
     });
     if (error) {
-      Alert.alert("Error", error.message);
+      if (isMissingRpcError(error)) {
+        Alert.alert(
+          "Database update needed",
+          "Run 0008_party_delete_multi_owner.sql in Supabase SQL Editor to manage co-owners.",
+        );
+      } else {
+        Alert.alert("Error", error.message);
+      }
       return;
     }
     Alert.alert(
@@ -553,8 +572,18 @@ export default function PartyWorkspaceScreen() {
                 p_new_owner_id: targetUserId,
               })
               .then(({ error }) => {
-                if (error) Alert.alert("Error", error.message);
-                else void loadWorkspace();
+                if (error) {
+                  if (isMissingRpcError(error)) {
+                    Alert.alert(
+                      "Database update needed",
+                      "Run 0008_party_delete_multi_owner.sql in Supabase SQL Editor to transfer ownership.",
+                    );
+                  } else {
+                    Alert.alert("Error", error.message);
+                  }
+                } else {
+                  void loadWorkspace();
+                }
               });
           },
         },
@@ -570,12 +599,35 @@ export default function PartyWorkspaceScreen() {
         text: "Leave",
         style: "destructive",
         onPress: () => {
-          void supabase
-            .rpc("leave_party_member", { p_party_id: party.id })
-            .then(({ error }) => {
-              if (error) Alert.alert("Error", error.message);
-              else router.replace("/(tabs)/parties");
+          void (async () => {
+            const { error } = await supabase.rpc("leave_party_member", {
+              p_party_id: party.id,
             });
+            if (!error) {
+              router.replace("/(tabs)/parties");
+              return;
+            }
+            if (isMissingRpcError(error) && myRole !== "owner") {
+              const { data: updatedRows, error: updErr } = await supabase
+                .from("party_members")
+                .update({ status: "left" })
+                .eq("party_id", party.id)
+                .eq("user_id", user.id)
+                .select("id");
+              if (!updErr && updatedRows && updatedRows.length > 0) {
+                router.replace("/(tabs)/parties");
+                return;
+              }
+            }
+            if (isMissingRpcError(error)) {
+              Alert.alert(
+                "Database update needed",
+                "Run 0008_party_delete_multi_owner.sql in Supabase SQL Editor so owners and members can leave Parties cleanly.",
+              );
+              return;
+            }
+            Alert.alert("Error", error.message);
+          })();
         },
       },
     ]);
@@ -706,37 +758,49 @@ export default function PartyWorkspaceScreen() {
         </Text>
       </View>
 
-      {/* Simplified 2-Tab Navigation */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.tabStrip}
-        style={{ flexGrow: 0 }}
-      >
+      {/* Full-Width Segmented Control (never clips on Android) */}
+      <View style={styles.segmentedTrack}>
         {(
           [
-            ["ledger", "Splits & Settle"],
-            ["members", `People (${members.length})`],
-          ] as Array<[TabKey, string]>
-        ).map(([k, label]) => {
+            ["ledger", "Splits & Settle", "receipt-outline"],
+            ["members", `People (${members.length})`, "people-outline"],
+          ] as Array<[TabKey, string, React.ComponentProps<typeof Ionicons>["name"]]>
+        ).map(([k, label, iconName]) => {
           const active = tab === k;
+          const showPendingDot =
+            k === "ledger" && pendingSettlements.length > 0;
           return (
             <TouchableOpacity
               key={k}
+              activeOpacity={0.85}
               onPress={() => setTab(k)}
-              style={[styles.tabPill, active ? styles.tabPillActive : null]}
+              style={[
+                styles.segmentedTab,
+                active ? styles.segmentedTabActive : null,
+              ]}
             >
+              <Ionicons
+                name={iconName}
+                size={15}
+                color={active ? colors.creamText : colors.textMuted}
+              />
               <Text
-                style={[styles.tabText, active ? styles.tabTextActive : null]}
+                numberOfLines={1}
+                style={[
+                  styles.segmentedText,
+                  active ? styles.segmentedTextActive : null,
+                ]}
               >
                 {label}
               </Text>
+              {showPendingDot ? <View style={styles.pendingDot} /> : null}
             </TouchableOpacity>
           );
         })}
-      </ScrollView>
+      </View>
 
       <ScrollView
+        style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
@@ -809,41 +873,80 @@ export default function PartyWorkspaceScreen() {
               </View>
             </Card>
 
-            {/* Primary Action Buttons */}
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              {canAddExpense && (
-                <PrimaryButton
-                  title="Add Expense"
-                  icon="add-circle-outline"
-                  onPress={() => {
-                    setEditingExpense(undefined);
-                    setExpenseModalOpen(true);
-                  }}
-                  style={{ flex: 1.2 }}
-                />
-              )}
-              {canSettle && (
-                <PrimaryButton
-                  title="Settle Up"
-                  icon="checkmark-done-outline"
-                  variant="outline"
-                  onPress={() => {
-                    setSettlementDefaults({});
-                    setSettlementModalOpen(true);
-                  }}
-                  style={{ flex: 1 }}
-                />
-              )}
-              {canInvite && (
-                <PrimaryButton
-                  title="Invite"
-                  icon="person-add-outline"
-                  variant="outline"
-                  onPress={() => setTab("members")}
-                  style={{ paddingHorizontal: 12 }}
-                />
-              )}
-            </View>
+            {/* Elite 3-Column Quick Action Dock */}
+            {(canAddExpense || canSettle || canInvite) && (
+              <View style={styles.quickDock}>
+                {canAddExpense && (
+                  <TouchableOpacity
+                    activeOpacity={0.84}
+                    onPress={() => {
+                      setEditingExpense(undefined);
+                      setExpenseModalOpen(true);
+                    }}
+                    style={[styles.quickTile, styles.quickTilePrimary]}
+                  >
+                    <View
+                      style={[
+                        styles.quickIconCircle,
+                        styles.quickIconCirclePrimary,
+                      ]}
+                    >
+                      <Ionicons name="add" size={20} color="#06140B" />
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.quickLabel, styles.quickLabelPrimary]}
+                    >
+                      Expense
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {canSettle && (
+                  <TouchableOpacity
+                    activeOpacity={0.84}
+                    onPress={() => {
+                      setSettlementDefaults({});
+                      setSettlementModalOpen(true);
+                    }}
+                    style={styles.quickTile}
+                  >
+                    <View style={styles.quickIconCircle}>
+                      <Ionicons
+                        name="checkmark-done-outline"
+                        size={18}
+                        color={colors.accent}
+                      />
+                    </View>
+                    <Text numberOfLines={1} style={styles.quickLabel}>
+                      Settle Up
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {canInvite && (
+                  <TouchableOpacity
+                    activeOpacity={0.84}
+                    onPress={() => setTab("members")}
+                    style={styles.quickTile}
+                  >
+                    <View
+                      style={[
+                        styles.quickIconCircle,
+                        styles.quickIconCircleCream,
+                      ]}
+                    >
+                      <Ionicons
+                        name="person-add-outline"
+                        size={17}
+                        color={colors.cream}
+                      />
+                    </View>
+                    <Text numberOfLines={1} style={styles.quickLabel}>
+                      Invite
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
 
             {/* Pending Settlement Approvals */}
             {pendingSettlements.length > 0 && (
@@ -984,9 +1087,19 @@ export default function PartyWorkspaceScreen() {
                 </Text>
               </View>
               {ledger.transfers.length === 0 ? (
-                <Text style={styles.mutedText}>
-                  Everyone is settled! No repayments needed right now.
-                </Text>
+                <View style={styles.settledEmptyRow}>
+                  <View style={styles.settledCheckCircle}>
+                    <Ionicons
+                      name="checkmark"
+                      size={14}
+                      color={colors.income}
+                    />
+                  </View>
+                  <Text style={[styles.mutedText, { flex: 1 }]}>
+                    All clear — everyone is settled up with no pending
+                    repayments.
+                  </Text>
+                </View>
               ) : (
                 ledger.transfers.map((tr) => {
                   const debtor = memberMap.get(tr.fromUserId);
@@ -1043,21 +1156,15 @@ export default function PartyWorkspaceScreen() {
                 </Text>
                 {canAddExpense && (
                   <TouchableOpacity
+                    activeOpacity={0.85}
                     onPress={() => {
                       setEditingExpense(undefined);
                       setExpenseModalOpen(true);
                     }}
-                    style={styles.smallPillActive}
+                    style={styles.headerAddPill}
                   >
-                    <Text
-                      style={[
-                        styles.smallPillText,
-                        styles.smallPillTextActive,
-                        { paddingHorizontal: 8, paddingVertical: 4 },
-                      ]}
-                    >
-                      + Add
-                    </Text>
+                    <Ionicons name="add" size={14} color={colors.creamText} />
+                    <Text style={styles.headerAddPillText}>Add</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -1869,44 +1976,139 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 12,
+    paddingTop: 10,
+    paddingBottom: 14,
   },
   partyTitle: {
     color: colors.text,
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: "800",
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
+    lineHeight: 34,
   },
   partySub: {
     color: colors.textMuted,
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 19,
     marginTop: 2,
   },
-  tabStrip: {
-    paddingHorizontal: 20,
-    gap: 8,
-    paddingBottom: 12,
-  },
-  tabPill: {
-    borderRadius: radius.pill,
+  segmentedTrack: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: 20,
+    marginBottom: 14,
+    padding: 4,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 15,
-    paddingVertical: 8,
+    backgroundColor: "#0D150D",
+    gap: 4,
   },
-  tabPillActive: {
+  segmentedTab: {
+    flex: 1,
+    height: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+  },
+  segmentedTabActive: {
     backgroundColor: colors.cream,
-    borderColor: colors.cream,
   },
-  tabText: {
+  segmentedText: {
     color: colors.textMuted,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "700",
+    includeFontPadding: false,
   },
-  tabTextActive: {
+  segmentedTextActive: {
     color: colors.creamText,
+  },
+  pendingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#F59E0B",
+  },
+  quickDock: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  quickTile: {
+    flex: 1,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: "#223322",
+    backgroundColor: colors.surface,
+    paddingVertical: 13,
+    paddingHorizontal: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  quickTilePrimary: {
+    backgroundColor: colors.primaryBright,
+    borderColor: "rgba(134, 239, 172, 0.35)",
+  },
+  quickIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(134, 239, 172, 0.13)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickIconCirclePrimary: {
+    backgroundColor: "rgba(255, 255, 255, 0.28)",
+  },
+  quickIconCircleCream: {
+    backgroundColor: "rgba(238, 242, 230, 0.11)",
+  },
+  quickLabel: {
+    color: colors.text,
+    fontSize: 12.5,
+    fontWeight: "700",
+    letterSpacing: 0.1,
+    includeFontPadding: false,
+  },
+  quickLabelPrimary: {
+    color: "#06140B",
+  },
+  settledEmptyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.18)",
+    backgroundColor: "rgba(52, 211, 153, 0.06)",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  settledCheckCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.incomeBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerAddPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cream,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  headerAddPillText: {
+    color: colors.creamText,
+    fontSize: 12,
+    fontWeight: "800",
+    includeFontPadding: false,
   },
   body: {
     paddingHorizontal: 20,
