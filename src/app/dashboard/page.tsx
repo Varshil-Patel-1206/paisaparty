@@ -16,6 +16,9 @@ import { UserSidebarCard } from "@/components/auth/user-sidebar-card";
 import { AppShell } from "@/components/layout/app-shell";
 import { DashboardSkeleton } from "@/components/layout/page-loading-shell";
 import { MoneyAmount } from "@/components/money/money-amount";
+import { DashboardScopeSelector } from "@/components/dashboard/dashboard-scope-selector";
+import { MonthlySpendChartCard } from "@/components/dashboard/monthly-spend-chart";
+import { CrossPartyBalancesCard } from "@/components/parties/cross-party-balances-card";
 import { PeriodSelector } from "@/components/personal/period-selector";
 import { SchemaSetupAlert } from "@/components/personal/schema-setup-alert";
 import { TransactionFormDialog } from "@/components/personal/transaction-form-dialog";
@@ -28,6 +31,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import type { DashboardScope } from "@/lib/analytics/insights";
+import { getUserDashboardInsights } from "@/lib/analytics/queries";
 import { requireOnboardedUser } from "@/lib/auth/session";
 import { getDashboardPersonalData } from "@/lib/personal/queries";
 import type { SummaryPeriod } from "@/lib/personal/summary";
@@ -43,6 +48,12 @@ const VALID_PERIODS = new Set<SummaryPeriod>([
   "all_time",
 ]);
 
+const VALID_SCOPES = new Set<DashboardScope>([
+  "combined",
+  "personal",
+  "parties",
+]);
+
 function parsePeriod(raw?: string): SummaryPeriod {
   if (raw && VALID_PERIODS.has(raw as SummaryPeriod)) {
     return raw as SummaryPeriod;
@@ -50,17 +61,29 @@ function parsePeriod(raw?: string): SummaryPeriod {
   return "this_month";
 }
 
+function parseScope(raw?: string): DashboardScope {
+  if (raw && VALID_SCOPES.has(raw as DashboardScope)) {
+    return raw as DashboardScope;
+  }
+  return "combined";
+}
+
 async function DashboardContent({
   searchParams,
 }: {
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; scope?: string }>;
 }) {
   const { user, profile } = await requireOnboardedUser();
   const params = await searchParams;
   const period = parsePeriod(params.period);
-  const data = await getDashboardPersonalData(user.id, period);
+  const scope = parseScope(params.scope);
+  const [data, insights] = await Promise.all([
+    getDashboardPersonalData(user.id, period),
+    getUserDashboardInsights(user.id, period, scope),
+  ]);
 
   const { summary, recentTransactions, customCategories } = data;
+  const { analytics, crossParty } = insights;
   const netTone =
     summary.netCashFlowPaise > 0
       ? "income"
@@ -270,6 +293,30 @@ async function DashboardContent({
           </Card>
         )}
 
+        {/* Combined Personal + Party Analytics Section */}
+        <section className="space-y-4">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="font-display text-xl font-bold tracking-tight text-[#F3F5F0]">
+                Spending &amp; Friends Overview
+              </h2>
+              <p className="text-xs text-[#93A190]">
+                Monthly spend trends, top categories, and net balances across all Parties.
+              </p>
+            </div>
+            <DashboardScopeSelector currentScope={scope} currentPeriod={period} />
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <MonthlySpendChartCard analytics={analytics} />
+            </div>
+            <div className="lg:col-span-5">
+              <CrossPartyBalancesCard summary={crossParty} compact />
+            </div>
+          </div>
+        </section>
+
         {/* Main 2-Column Section */}
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Recent Transactions */}
@@ -387,39 +434,59 @@ async function DashboardContent({
                 </video>
                 <div className="absolute inset-0 bg-gradient-to-t from-[#121B12] via-[#121B12]/70 to-[#070A07]/45" />
                 <div className="relative z-10 flex h-full flex-col justify-end p-5">
-                  <CardTitle className="text-lg">Top expense categories</CardTitle>
+                  <CardTitle className="text-lg">
+                    {scope === "parties"
+                      ? "Top Parties (My Share)"
+                      : scope === "combined"
+                        ? "Top Categories & Parties"
+                        : "Top expense categories"}
+                  </CardTitle>
                   <CardDescription className="text-[#C6D0C0]">
-                    {data.periodLabel} spending
+                    {data.periodLabel} spending breakdown
                   </CardDescription>
                 </div>
               </div>
 
               <CardContent className="pt-5">
-                {summary.topExpenseCategories.length === 0 ? (
+                {analytics.topCategories.length === 0 ? (
                   <p className="text-sm text-[#93A190]">
-                    No personal expenses recorded in this period yet.
+                    No spending recorded in this period for the selected ledger.
                   </p>
                 ) : (
                   <ul className="space-y-4">
-                    {summary.topExpenseCategories.map((item) => (
-                      <li key={item.category} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium text-[#F3F5F0]">
-                            {item.category}{" "}
-                            <span className="text-[#93A190]">
-                              ({item.percentOfExpense}%)
+                    {analytics.topCategories.slice(0, 6).map((item, idx) => (
+                      <li key={item.key} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="flex min-w-0 items-center gap-1.5 font-medium text-[#F3F5F0]">
+                            <span className="truncate">{item.label}</span>
+                            {idx === 0 && (
+                              <Badge variant="settled" className="px-1.5 py-0 text-[10px]">
+                                Max
+                              </Badge>
+                            )}
+                            {scope === "combined" && (
+                              <span className="shrink-0 text-[10px] text-[#85BB65]">
+                                {item.source === "party" ? "Party" : "Personal"}
+                              </span>
+                            )}
+                            <span className="shrink-0 text-[#93A190]">
+                              ({item.percentOfTotal}%)
                             </span>
                           </span>
                           <MoneyAmount
                             paise={item.totalPaise}
-                            className="text-xs"
+                            className="shrink-0 text-xs"
                           />
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-[#1C281C]">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#357D39] to-[#85BB65] transition-all"
+                            className={
+                              item.source === "party"
+                                ? "h-full rounded-full bg-[#EEF2E6] transition-all"
+                                : "h-full rounded-full bg-gradient-to-r from-[#357D39] to-[#85BB65] transition-all"
+                            }
                             style={{
-                              width: `${Math.max(4, item.percentOfExpense)}%`,
+                              width: `${Math.max(4, item.percentOfTotal)}%`,
                             }}
                           />
                         </div>
@@ -489,7 +556,7 @@ async function DashboardContent({
 export default function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; scope?: string }>;
 }) {
   return (
     <Suspense fallback={<DashboardSkeleton />}>

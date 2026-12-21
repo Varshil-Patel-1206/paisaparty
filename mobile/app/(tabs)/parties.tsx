@@ -20,6 +20,9 @@ import {
   PrimaryButton,
 } from "../../src/components/ui";
 import { VoiceMicButton } from "../../src/components/voice-mic-button";
+import { formatPaise } from "../../src/lib/currency";
+import { type CrossPartyNetSummary } from "../../src/lib/insights";
+import { loadMobilePartyInsights } from "../../src/lib/insights-queries";
 import { ROLE_LABELS } from "../../src/lib/permissions";
 import { supabase } from "../../src/lib/supabase";
 import { createPartySchema } from "../../src/lib/validators";
@@ -45,6 +48,10 @@ export default function PartiesScreen() {
   const insets = useSafeAreaInsets();
   const [parties, setParties] = useState<PartyItem[]>([]);
   const [invites, setInvites] = useState<IncomingInvite[]>([]);
+  const [crossParty, setCrossParty] = useState<CrossPartyNetSummary | null>(
+    null,
+  );
+  const [expandedFriendId, setExpandedFriendId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -55,7 +62,7 @@ export default function PartiesScreen() {
 
   const loadHub = useCallback(async () => {
     if (!user) return;
-    const [mRes, iRes] = await Promise.all([
+    const [mRes, iRes, insightsData] = await Promise.all([
       supabase
         .from("party_members")
         .select("role, party:parties(*)")
@@ -70,7 +77,9 @@ export default function PartiesScreen() {
         .eq("invited_user_id", user.id)
         .eq("status", "pending")
         .order("created_at", { ascending: false }),
+      loadMobilePartyInsights(user.id),
     ]);
+    setCrossParty(insightsData.crossParty);
 
     type MemRow = { role: PartyRole; party: Party | null };
     const memRows = (mRes.data as unknown as MemRow[]) ?? [];
@@ -237,6 +246,154 @@ export default function PartiesScreen() {
                 </View>
               </View>
             ))}
+          </Card>
+        )}
+
+        {crossParty && crossParty.friends.length > 0 && (
+          <Card style={{ gap: 12 }}>
+            <View style={styles.partyTitleRow}>
+              <Text style={styles.sectionTitle}>Net With People</Text>
+              <BadgePill
+                label={`${crossParty.activePartyCount} ${
+                  crossParty.activePartyCount === 1 ? "party" : "parties"
+                }`}
+                tone="muted"
+              />
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={styles.netMiniBox}>
+                <Text style={styles.netMiniLabel}>GET BACK</Text>
+                <Text
+                  style={[
+                    styles.netMiniVal,
+                    { color: colors.income, fontVariant: ["tabular-nums"] },
+                  ]}
+                >
+                  {formatPaise(crossParty.totalOwedToMePaise)}
+                </Text>
+              </View>
+              <View style={styles.netMiniBox}>
+                <Text style={styles.netMiniLabel}>YOU OWE</Text>
+                <Text
+                  style={[
+                    styles.netMiniVal,
+                    { color: colors.expense, fontVariant: ["tabular-nums"] },
+                  ]}
+                >
+                  {formatPaise(crossParty.totalIOwePaise)}
+                </Text>
+              </View>
+              <View style={styles.netMiniBox}>
+                <Text style={styles.netMiniLabel}>NET</Text>
+                <Text
+                  style={[
+                    styles.netMiniVal,
+                    {
+                      color:
+                        crossParty.overallNetPaise > 0
+                          ? colors.income
+                          : crossParty.overallNetPaise < 0
+                            ? colors.expense
+                            : colors.accent,
+                      fontVariant: ["tabular-nums"],
+                    },
+                  ]}
+                >
+                  {formatPaise(crossParty.overallNetPaise, { showSign: true })}
+                </Text>
+              </View>
+            </View>
+
+            {crossParty.friends.map((friend) => {
+              const expanded = expandedFriendId === friend.otherUserId;
+              const owesMe = friend.totalNetPaise > 0;
+              const iOwe = friend.totalNetPaise < 0;
+              return (
+                <TouchableOpacity
+                  key={friend.otherUserId}
+                  activeOpacity={0.8}
+                  onPress={() =>
+                    setExpandedFriendId(expanded ? null : friend.otherUserId)
+                  }
+                  style={styles.friendNetRow}
+                >
+                  <View style={styles.partyTitleRow}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                        flex: 1,
+                      }}
+                    >
+                      <AvatarCircle
+                        label={friend.displayName}
+                        size={34}
+                        tone="emerald"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.friendName} numberOfLines={1}>
+                          {friend.displayName}{" "}
+                          <Text style={styles.friendUser}>
+                            @{friend.username}
+                          </Text>
+                        </Text>
+                        <Text style={styles.partyMeta}>
+                          Common in {friend.partyCount}{" "}
+                          {friend.partyCount === 1 ? "party" : "parties"} ·{" "}
+                          {owesMe
+                            ? "Owes you"
+                            : iOwe
+                              ? "You owe"
+                              : "Settled up"}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text
+                      style={{
+                        color: owesMe
+                          ? colors.income
+                          : iOwe
+                            ? colors.expense
+                            : colors.accent,
+                        fontSize: 14,
+                        fontWeight: "800",
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {friend.totalNetPaise === 0
+                        ? "₹0.00"
+                        : formatPaise(Math.abs(friend.totalNetPaise))}
+                    </Text>
+                  </View>
+
+                  {expanded && friend.parties.length > 0 && (
+                    <View style={styles.breakdownWrap}>
+                      {friend.parties.map((item) => (
+                        <View key={item.partyId} style={styles.breakdownChip}>
+                          <Text style={styles.breakdownChipText}>
+                            {item.partyName}:{" "}
+                            <Text
+                              style={{
+                                color:
+                                  item.netPaise > 0
+                                    ? colors.income
+                                    : item.netPaise < 0
+                                      ? colors.expense
+                                      : colors.textMuted,
+                                fontWeight: "700",
+                              }}
+                            >
+                              {formatPaise(item.netPaise, { showSign: true })}
+                            </Text>
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </Card>
         )}
 
@@ -464,6 +621,61 @@ const styles = StyleSheet.create({
   partyMeta: {
     color: colors.textMuted,
     fontSize: 12,
+  },
+  netMiniBox: {
+    flex: 1,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  netMiniLabel: {
+    color: colors.textMuted,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.9,
+  },
+  netMiniVal: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  friendNetRow: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 10,
+    gap: 8,
+  },
+  friendName: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  friendUser: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  breakdownWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingLeft: 44,
+  },
+  breakdownChip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  breakdownChipText: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: "600",
   },
   backdrop: {
     flex: 1,

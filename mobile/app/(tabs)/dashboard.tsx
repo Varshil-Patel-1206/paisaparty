@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   RefreshControl,
   ScrollView,
@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { format, parseISO } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { TransactionModal } from "../../src/components/transaction-modal";
@@ -21,6 +21,16 @@ import {
   SectionHeader,
 } from "../../src/components/ui";
 import { formatPaise } from "../../src/lib/currency";
+import {
+  computeSpendingAnalytics,
+  type CrossPartyNetSummary,
+  type DashboardScope,
+  type PartyUserShareExpense,
+} from "../../src/lib/insights";
+import {
+  loadMobilePartyInsights,
+  loadMobilePersonalExpenses,
+} from "../../src/lib/insights-queries";
 import { supabase } from "../../src/lib/supabase";
 import {
   computePersonalSummary,
@@ -39,12 +49,41 @@ const PERIODS: Array<{ value: SummaryPeriod; label: string }> = [
   { value: "all_time", label: "All time" },
 ];
 
+const SCOPES: Array<{ value: DashboardScope; label: string }> = [
+  { value: "combined", label: "All" },
+  { value: "personal", label: "Personal" },
+  { value: "parties", label: "Parties" },
+];
+
+function compactRupees(paise: number): string {
+  const rupees = Math.round(paise / 100);
+  if (rupees === 0) return "₹0";
+  if (rupees >= 100000) return `₹${(rupees / 100000).toFixed(1)}L`;
+  if (rupees >= 1000) {
+    return `₹${(rupees / 1000).toFixed(rupees >= 10000 ? 0 : 1)}k`;
+  }
+  return `₹${rupees}`;
+}
+
 export default function DashboardScreen() {
   const { user, profile } = useAuth();
   const router = useRouter();
   const [period, setPeriod] = useState<SummaryPeriod>("this_month");
+  const [scope, setScope] = useState<DashboardScope>("combined");
   const [summary, setSummary] = useState<PersonalCashFlowSummary>(() =>
     computePersonalSummary([]),
+  );
+  const [allPersonalExpenses, setAllPersonalExpenses] = useState<
+    Pick<
+      PersonalTransaction,
+      "type" | "amount_paise" | "category" | "occurred_at" | "archived_at"
+    >[]
+  >([]);
+  const [partyShareExpenses, setPartyShareExpenses] = useState<
+    PartyUserShareExpense[]
+  >([]);
+  const [crossParty, setCrossParty] = useState<CrossPartyNetSummary | null>(
+    null,
   );
   const [recent, setRecent] = useState<PersonalTransaction[]>([]);
   const [categories, setCategories] = useState<PersonalCategory[]>([]);
@@ -67,7 +106,7 @@ export default function DashboardScreen() {
     if (from) periodQ = periodQ.gte("occurred_at", from);
     if (to) periodQ = periodQ.lte("occurred_at", to);
 
-    const [pRes, rRes, cRes] = await Promise.all([
+    const [pRes, rRes, cRes, pExpRows, partyInsights] = await Promise.all([
       periodQ,
       supabase
         .from("personal_transactions")
@@ -82,6 +121,8 @@ export default function DashboardScreen() {
         .select("*")
         .eq("user_id", user.id)
         .order("name", { ascending: true }),
+      loadMobilePersonalExpenses(user.id),
+      loadMobilePartyInsights(user.id),
     ]);
 
     if (pRes.data) {
@@ -89,11 +130,32 @@ export default function DashboardScreen() {
     }
     setRecent((rRes.data as PersonalTransaction[] | null) ?? []);
     setCategories((cRes.data as PersonalCategory[] | null) ?? []);
+    setAllPersonalExpenses(pExpRows);
+    setPartyShareExpenses(partyInsights.myPartyShareExpenses);
+    setCrossParty(partyInsights.crossParty);
   }, [user, period]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadData();
+    }, [loadData]),
+  );
+
+  const analytics = useMemo(
+    () =>
+      computeSpendingAnalytics({
+        scope,
+        period,
+        personalTransactions: allPersonalExpenses,
+        partyShareExpenses,
+      }),
+    [scope, period, allPersonalExpenses, partyShareExpenses],
+  );
+
+  const maxMonthTotal = Math.max(
+    1,
+    ...analytics.monthlySeries.map((m) => m.totalPaise),
+  );
 
   async function onRefresh() {
     setRefreshing(true);
@@ -292,22 +354,254 @@ export default function DashboardScreen() {
           </Card>
         )}
 
+        {/* Monthly Personal + Party Spending Analytics */}
+        <View style={styles.sectionBlock}>
+          <SectionHeader title="Monthly spending" />
+          <View style={styles.scopeTrack}>
+            {SCOPES.map((s) => {
+              const active = s.value === scope;
+              return (
+                <TouchableOpacity
+                  key={s.value}
+                  activeOpacity={0.85}
+                  onPress={() => setScope(s.value)}
+                  style={[
+                    styles.scopeTab,
+                    active ? styles.scopeTabActive : null,
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.scopeTabText,
+                      active ? styles.scopeTabTextActive : null,
+                    ]}
+                  >
+                    {s.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <Card style={{ gap: 14 }}>
+            <View style={styles.chartHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.chartTitle}>
+                  {scope === "personal"
+                    ? "Personal (6 mo)"
+                    : scope === "parties"
+                      ? "Party Share (6 mo)"
+                      : "Combined (6 mo)"}
+                </Text>
+                {analytics.maxCategory ? (
+                  <Text style={styles.chartSub}>
+                    Max:{" "}
+                    <Text style={{ color: colors.accent, fontWeight: "700" }}>
+                      {analytics.maxCategory.label}
+                    </Text>{" "}
+                    ({formatPaise(analytics.maxCategory.totalPaise)} ·{" "}
+                    {analytics.maxCategory.percentOfTotal}%)
+                  </Text>
+                ) : (
+                  <Text style={styles.chartSub}>
+                    No expenses recorded for this selection.
+                  </Text>
+                )}
+              </View>
+              {analytics.avgMonthlySpentPaise > 0 && (
+                <BadgePill
+                  label={`Avg ${compactRupees(analytics.avgMonthlySpentPaise)}`}
+                  tone="muted"
+                />
+              )}
+            </View>
+
+            <View style={styles.chartGrid}>
+              {analytics.monthlySeries.map((pt) => {
+                const totalPct =
+                  pt.totalPaise > 0
+                    ? Math.max(8, Math.round((pt.totalPaise / maxMonthTotal) * 100))
+                    : 0;
+                const partyPct =
+                  pt.totalPaise > 0
+                    ? Math.round((pt.partyPaise / pt.totalPaise) * 100)
+                    : 0;
+                const personalPct = 100 - partyPct;
+                const isPeak = analytics.peakMonth?.monthKey === pt.monthKey;
+
+                return (
+                  <View key={pt.monthKey} style={styles.chartCol}>
+                    <Text
+                      style={[
+                        styles.chartValLabel,
+                        isPeak ? { color: colors.accent, fontWeight: "800" } : null,
+                      ]}
+                    >
+                      {compactRupees(pt.totalPaise)}
+                    </Text>
+                    <View style={styles.chartBarTrack}>
+                      {totalPct > 0 && (
+                        <View
+                          style={[styles.chartBarFillWrap, { height: `${totalPct}%` }]}
+                        >
+                          {pt.partyPaise > 0 && (
+                            <View
+                              style={{
+                                width: "100%",
+                                height: `${partyPct}%`,
+                                backgroundColor: colors.cream,
+                              }}
+                            />
+                          )}
+                          {pt.personalPaise > 0 && (
+                            <View
+                              style={{
+                                width: "100%",
+                                height: `${personalPct}%`,
+                                backgroundColor: colors.primaryBright,
+                              }}
+                            />
+                          )}
+                        </View>
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        styles.chartMonthLabel,
+                        isPeak ? { color: colors.text, fontWeight: "800" } : null,
+                      ]}
+                    >
+                      {pt.label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+
+            <View style={styles.chartLegendRow}>
+              <View style={{ flexDirection: "row", gap: 12 }}>
+                {(scope === "combined" || scope === "personal") && (
+                  <View style={styles.legendItem}>
+                    <View
+                      style={[
+                        styles.legendDot,
+                        { backgroundColor: colors.primaryBright },
+                      ]}
+                    />
+                    <Text style={styles.legendText}>Personal</Text>
+                  </View>
+                )}
+                {(scope === "combined" || scope === "parties") && (
+                  <View style={styles.legendItem}>
+                    <View
+                      style={[
+                        styles.legendDot,
+                        { backgroundColor: colors.cream },
+                      ]}
+                    />
+                    <Text style={styles.legendText}>Party Share</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.chartTotalText}>
+                {formatPaise(analytics.totalSpentPaise)}
+              </Text>
+            </View>
+          </Card>
+        </View>
+
+        {/* Cross-Party Net With Friends Summary */}
+        {crossParty && crossParty.friends.length > 0 && (
+          <View style={styles.sectionBlock}>
+            <SectionHeader
+              title="Net with friends"
+              actionLabel="See all"
+              onAction={() => router.push("/(tabs)/parties")}
+            />
+            <Card style={{ gap: 10 }}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={styles.miniNetPill}>
+                  <Text style={styles.miniNetLabel}>GET BACK</Text>
+                  <Text style={[styles.miniNetVal, { color: colors.income }]}>
+                    {formatPaise(crossParty.totalOwedToMePaise)}
+                  </Text>
+                </View>
+                <View style={styles.miniNetPill}>
+                  <Text style={styles.miniNetLabel}>YOU OWE</Text>
+                  <Text style={[styles.miniNetVal, { color: colors.expense }]}>
+                    {formatPaise(crossParty.totalIOwePaise)}
+                  </Text>
+                </View>
+              </View>
+
+              {crossParty.friends.slice(0, 3).map((friend) => {
+                const owesMe = friend.totalNetPaise > 0;
+                const iOwe = friend.totalNetPaise < 0;
+                return (
+                  <View key={friend.otherUserId} style={styles.friendCompactRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.catName} numberOfLines={1}>
+                        {friend.displayName}{" "}
+                        <Text style={styles.catPct}>@{friend.username}</Text>
+                      </Text>
+                      <Text style={styles.txMeta}>
+                        Across {friend.partyCount}{" "}
+                        {friend.partyCount === 1 ? "party" : "parties"} ·{" "}
+                        {owesMe
+                          ? "Owes you"
+                          : iOwe
+                            ? "You owe"
+                            : "Settled"}
+                      </Text>
+                    </View>
+                    <MoneyText
+                      paise={Math.abs(friend.totalNetPaise)}
+                      tone={owesMe ? "owed" : iOwe ? "owe" : "settled"}
+                      style={{ fontSize: 13 }}
+                    />
+                  </View>
+                );
+              })}
+            </Card>
+          </View>
+        )}
+
         {/* Spending Breakdown */}
         <View style={styles.sectionBlock}>
-          <SectionHeader title="Where it went" />
+          <SectionHeader
+            title={
+              scope === "parties"
+                ? "Top parties (my share)"
+                : scope === "combined"
+                  ? "Where it went (all)"
+                  : "Where it went"
+            }
+          />
           <Card style={{ gap: 14 }}>
-            {summary.topExpenseCategories.length === 0 ? (
+            {analytics.topCategories.length === 0 ? (
               <Text style={styles.mutedText}>
                 No expenses recorded for this period yet.
               </Text>
             ) : (
-              summary.topExpenseCategories.slice(0, 4).map((item) => (
-                <View key={item.category} style={{ gap: 7 }}>
+              analytics.topCategories.slice(0, 5).map((item, idx) => (
+                <View key={item.key} style={{ gap: 7 }}>
                   <View style={styles.catRow}>
-                    <Text style={styles.catName}>
-                      {item.category}{" "}
+                    <Text style={[styles.catName, { flex: 1 }]} numberOfLines={1}>
+                      {item.label}{" "}
+                      {idx === 0 && (
+                        <Text style={{ color: colors.accent, fontSize: 11 }}>
+                          · MAX
+                        </Text>
+                      )}
+                      {scope === "combined" && (
+                        <Text style={styles.catPct}>
+                          {" "}
+                          · {item.source === "party" ? "Party" : "Personal"}
+                        </Text>
+                      )}{" "}
                       <Text style={styles.catPct}>
-                        · {item.percentOfExpense}%
+                        ({item.percentOfTotal}%)
                       </Text>
                     </Text>
                     <MoneyText
@@ -319,7 +613,13 @@ export default function DashboardScreen() {
                     <View
                       style={[
                         styles.barFill,
-                        { width: `${Math.max(4, item.percentOfExpense)}%` },
+                        {
+                          width: `${Math.max(4, item.percentOfTotal)}%`,
+                          backgroundColor:
+                            item.source === "party"
+                              ? colors.cream
+                              : colors.primaryBright,
+                        },
                       ]}
                     />
                   </View>
@@ -600,5 +900,146 @@ const styles = StyleSheet.create({
   txMeta: {
     color: colors.textMuted,
     fontSize: 12,
+  },
+  scopeTrack: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 4,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: "#0D150D",
+    gap: 4,
+  },
+  scopeTab: {
+    flex: 1,
+    height: 36,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scopeTabActive: {
+    backgroundColor: colors.cream,
+  },
+  scopeTabText: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: "700",
+    includeFontPadding: false,
+  },
+  scopeTabTextActive: {
+    color: colors.creamText,
+  },
+  chartHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  chartTitle: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  chartSub: {
+    color: colors.textMuted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  chartGrid: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 6,
+    paddingTop: 4,
+  },
+  chartCol: {
+    flex: 1,
+    alignItems: "center",
+    gap: 6,
+  },
+  chartValLabel: {
+    color: colors.textMuted,
+    fontSize: 9.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  chartBarTrack: {
+    width: "78%",
+    height: 112,
+    borderRadius: 10,
+    backgroundColor: colors.bgSubtle,
+    justifyContent: "flex-end",
+    overflow: "hidden",
+    padding: 2,
+  },
+  chartBarFillWrap: {
+    width: "100%",
+    borderRadius: 7,
+    overflow: "hidden",
+  },
+  chartMonthLabel: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  chartLegendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 10,
+  },
+  legendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  legendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  legendText: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  chartTotalText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  miniNetPill: {
+    flex: 1,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  miniNetLabel: {
+    color: colors.textMuted,
+    fontSize: 9.5,
+    fontWeight: "800",
+    letterSpacing: 0.9,
+  },
+  miniNetVal: {
+    fontSize: 14,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  friendCompactRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 10,
   },
 });

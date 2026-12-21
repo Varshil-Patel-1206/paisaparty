@@ -12,6 +12,7 @@ import { UserSidebarCard } from "@/components/auth/user-sidebar-card";
 import { AppShell } from "@/components/layout/app-shell";
 import { PartiesSkeleton } from "@/components/layout/page-loading-shell";
 import { CreatePartyDialog } from "@/components/parties/create-party-dialog";
+import { CrossPartyBalancesCard } from "@/components/parties/cross-party-balances-card";
 import { InvitationResponseButtons } from "@/components/parties/invitation-response-buttons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { getUserCrossPartyBalances } from "@/lib/analytics/queries";
 import { requireOnboardedUser } from "@/lib/auth/session";
 import { ROLE_LABELS } from "@/lib/parties/permissions";
 import { listUserPartiesAndInvitations } from "@/lib/parties/queries";
@@ -32,7 +34,10 @@ export const metadata = {
 
 async function PartiesContent() {
   const { user, profile } = await requireOnboardedUser();
-  const data = await listUserPartiesAndInvitations(user.id);
+  const [data, crossParty] = await Promise.all([
+    listUserPartiesAndInvitations(user.id),
+    getUserCrossPartyBalances(user.id),
+  ]);
 
   return (
     <AppShell userSlot={<UserSidebarCard profile={profile} />}>
@@ -141,6 +146,11 @@ async function PartiesContent() {
               ))}
             </CardContent>
           </Card>
+        )}
+
+        {/* Cross-Party Net Balances With Friends */}
+        {data.parties.length > 0 && crossParty.friends.length > 0 && (
+          <CrossPartyBalancesCard summary={crossParty} />
         )}
 
         {/* Active Parties Grid */}
