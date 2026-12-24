@@ -147,14 +147,24 @@ export function SettlementModal({
             contentContainerStyle={styles.body}
           >
             <View style={styles.infoBox}>
-              <Text style={styles.infoText}>
-                Starts as{" "}
-                <Text style={{ fontWeight: "700", color: colors.text }}>
-                  Pending confirmation
+              {receiverId === currentUserId ? (
+                <Text style={styles.infoText}>
+                  <Text style={{ fontWeight: "700", color: colors.accent }}>
+                    Instant confirmation:{" "}
+                  </Text>
+                  Since you are receiving this money, balances update
+                  immediately without asking the payer.
                 </Text>
-                . Balances update only after the receiver confirms they got the
-                money.
-              </Text>
+              ) : (
+                <Text style={styles.infoText}>
+                  Starts as{" "}
+                  <Text style={{ fontWeight: "700", color: colors.text }}>
+                    Pending confirmation
+                  </Text>
+                  . Balances update only after the receiver confirms they got
+                  the money.
+                </Text>
+              )}
             </View>
 
             {error ? (

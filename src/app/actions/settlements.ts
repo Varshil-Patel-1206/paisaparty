@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { parseRupeesToPaise } from "@/lib/money/currency";
 import { canPerformPartyAction } from "@/lib/parties/permissions";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   settlementFormSchema,
@@ -80,23 +81,55 @@ export async function recordSettlementAction(
     };
   }
 
-  const { error } = await supabase.rpc("record_party_settlement", {
-    p_party_id: parsed.data.partyId,
-    p_payer_id: parsed.data.payerId,
-    p_receiver_id: parsed.data.receiverId,
-    p_amount_paise: amountPaise,
-    p_settled_at: parsed.data.settledAt,
-    p_note: parsed.data.note?.trim() || null,
-    p_idempotency_key: parsed.data.idempotencyKey,
-  });
+  const { data: settlementId, error } = await supabase.rpc(
+    "record_party_settlement",
+    {
+      p_party_id: parsed.data.partyId,
+      p_payer_id: parsed.data.payerId,
+      p_receiver_id: parsed.data.receiverId,
+      p_amount_paise: amountPaise,
+      p_settled_at: parsed.data.settledAt,
+      p_note: parsed.data.note?.trim() || null,
+      p_idempotency_key: parsed.data.idempotencyKey,
+    },
+  );
 
   if (error) {
     return { ok: false, error: error.message };
   }
 
+  // Fallback for instant receiver confirmation before migration 0011 is applied:
+  // If the signed-in user IS the receiver confirming they received the money,
+  // auto-confirm immediately without asking the payer.
+  if (settlementId && user.id === parsed.data.receiverId) {
+    try {
+      const admin = createAdminClient();
+      const { data: stRow } = await admin
+        .from("settlements")
+        .select("id, status")
+        .eq("id", String(settlementId))
+        .maybeSingle();
+
+      if (stRow?.status === "pending") {
+        await admin
+          .from("settlements")
+          .update({ status: "confirmed" })
+          .eq("id", stRow.id);
+        await admin
+          .from("settlement_approvals")
+          .delete()
+          .eq("settlement_id", stRow.id);
+      }
+    } catch {
+      // If admin client is unavailable, DB RPC 0011 handles this directly.
+    }
+  }
+
   revalidatePath(`/parties/${parsed.data.partyId}`);
   revalidatePath(`/parties/${parsed.data.partyId}/balances`);
   revalidatePath(`/parties/${parsed.data.partyId}/settlements`);
+  revalidatePath("/parties");
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 

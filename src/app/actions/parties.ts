@@ -913,3 +913,54 @@ export async function archivePartyAction(
   revalidatePath(`/parties/${ctx.party.id}/members`);
   return { ok: true };
 }
+
+export async function renamePartyAction(
+  partyId: string,
+  rawName: string,
+): Promise<PartyActionResult> {
+  const cleanName = rawName.trim();
+  if (cleanName.length < 2) {
+    return { ok: false, error: "Party name must be at least 2 characters." };
+  }
+  if (cleanName.length > 60) {
+    return { ok: false, error: "Party name must be 60 characters or fewer." };
+  }
+
+  const ctx = await getAuthorizedPartyContext(partyId);
+  if ("error" in ctx) {
+    return { ok: false, error: ctx.error };
+  }
+
+  if (ctx.role !== "owner") {
+    return { ok: false, error: "Only a Party owner can rename this Party." };
+  }
+
+  if (ctx.party.status !== "active") {
+    return { ok: false, error: "Archived Parties are read-only." };
+  }
+
+  const { error } = await ctx.supabase
+    .from("parties")
+    .update({ name: cleanName })
+    .eq("id", ctx.party.id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await ctx.supabase.from("party_activity_logs").insert({
+    party_id: ctx.party.id,
+    actor_id: ctx.user.id,
+    action: "party.renamed",
+    entity_type: "party",
+    entity_id: ctx.party.id,
+    metadata: { name: cleanName },
+  });
+
+  revalidatePath("/parties");
+  revalidatePath("/dashboard");
+  revalidatePath(`/parties/${ctx.party.id}`);
+  revalidatePath(`/parties/${ctx.party.id}/members`);
+  revalidatePath(`/parties/${ctx.party.id}/log`);
+  return { ok: true, message: `Party renamed to "${cleanName}".` };
+}

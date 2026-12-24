@@ -93,6 +93,8 @@ export default function PartyWorkspaceScreen() {
     [],
   );
   const [respondingDelete, setRespondingDelete] = useState(false);
+  const [partyNameDraft, setPartyNameDraft] = useState("");
+  const [savingPartyName, setSavingPartyName] = useState(false);
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -271,6 +273,50 @@ export default function PartyWorkspaceScreen() {
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (party?.name) setPartyNameDraft(party.name);
+  }, [party?.name]);
+
+  async function savePartyName() {
+    if (!party || !user) return;
+    const clean = partyNameDraft.trim();
+    if (clean.length < 2) {
+      Alert.alert("Invalid name", "Party name must be at least 2 characters.");
+      return;
+    }
+    if (clean.length > 60) {
+      Alert.alert("Invalid name", "Party name must be 60 characters or fewer.");
+      return;
+    }
+
+    setSavingPartyName(true);
+    try {
+      const { error } = await supabase
+        .from("parties")
+        .update({ name: clean })
+        .eq("id", party.id);
+
+      if (error) {
+        Alert.alert("Could not rename", error.message);
+        return;
+      }
+
+      await supabase.from("party_activity_logs").insert({
+        party_id: party.id,
+        actor_id: user.id,
+        action: "party.renamed",
+        entity_type: "party",
+        entity_id: party.id,
+        metadata: { name: clean },
+      });
+
+      Alert.alert("Updated", `Party renamed to "${clean}".`);
+      await loadWorkspace();
+    } finally {
+      setSavingPartyName(false);
+    }
+  }
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -1968,6 +2014,37 @@ export default function PartyWorkspaceScreen() {
                 );
               })}
             </Card>
+
+            {isOwner && party.status === "active" && (
+              <Card style={{ gap: 10 }}>
+                <Text style={styles.sectionTitle}>Party Name</Text>
+                <Text style={styles.mutedSmall}>
+                  Rename this Party for all members across lists and dashboards.
+                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <FieldInput
+                      placeholder="Party name"
+                      value={partyNameDraft}
+                      onChangeText={setPartyNameDraft}
+                      maxLength={60}
+                    />
+                  </View>
+                  <PrimaryButton
+                    title="Save"
+                    variant="cream"
+                    loading={savingPartyName}
+                    disabled={
+                      savingPartyName ||
+                      partyNameDraft.trim().length < 2 ||
+                      partyNameDraft.trim() === party.name
+                    }
+                    onPress={() => void savePartyName()}
+                    style={{ minHeight: 46, paddingHorizontal: 18 }}
+                  />
+                </View>
+              </Card>
+            )}
 
             {isOwner && party.status === "active" && (
               <Card style={{ gap: 12 }}>

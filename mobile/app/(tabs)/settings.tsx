@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Modal,
   ScrollView,
@@ -37,6 +37,13 @@ export default function SettingsScreen() {
     ok: boolean;
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!profile) return;
+    setUsername(profile.username ?? "");
+    setDisplayName(profile.display_name ?? "");
+    setTimezone(profile.timezone ?? "Asia/Kolkata");
+  }, [profile]);
 
   async function handleSave() {
     if (!user) return;

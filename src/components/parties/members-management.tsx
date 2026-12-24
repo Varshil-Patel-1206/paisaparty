@@ -19,6 +19,7 @@ import {
   deletePartyAction,
   leavePartyAction,
   removeMemberAction,
+  renamePartyAction,
   setCoOwnerAction,
   transferOwnershipAction,
   updateMemberRoleAction,
@@ -92,6 +93,7 @@ export function MembersManagement({
   const [transferTargetId, setTransferTargetId] = useState<string>(
     otherActiveMembers[0]?.profile.id ?? "",
   );
+  const [partyNameDraft, setPartyNameDraft] = useState(party.name);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const canInvite = canPerformPartyAction(party, myRole, "invite_members");
@@ -418,6 +420,55 @@ export function MembersManagement({
               )}
             </CardContent>
           </Card>
+
+          {isOwner && (
+            <Card>
+              <CardHeader className="border-b border-[#1C281C] pb-4">
+                <CardTitle className="text-base">Party Name (Owner)</CardTitle>
+                <CardDescription>
+                  Update how this Party appears across all members&apos; lists and dashboards.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    aria-label="Party name"
+                    value={partyNameDraft}
+                    onChange={(e) => setPartyNameDraft(e.target.value)}
+                    maxLength={60}
+                    placeholder="Enter Party name"
+                    className="h-9 min-w-0 flex-1 rounded-xl border border-[#263626] bg-[#0C130C] px-3 text-sm text-[#F3F5F0] placeholder:text-[#6E7E6C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#357D39]/60"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="cream"
+                    disabled={
+                      busyKey === "rename-party" ||
+                      partyNameDraft.trim().length < 2 ||
+                      partyNameDraft.trim() === party.name
+                    }
+                    onClick={() =>
+                      runAction(
+                        "rename-party",
+                        () => renamePartyAction(party.id, partyNameDraft),
+                        `Party renamed to "${partyNameDraft.trim()}".`,
+                      )
+                    }
+                  >
+                    {busyKey === "rename-party" && (
+                      <Loader2
+                        className="size-3.5 animate-spin"
+                        aria-hidden="true"
+                      />
+                    )}
+                    Save name
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {isOwner && (
             <Card>

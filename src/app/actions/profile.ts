@@ -83,6 +83,7 @@ export async function saveProfileAction(
   }
 
   revalidatePath("/dashboard");
+  revalidatePath("/parties");
   revalidatePath("/onboarding");
   revalidatePath("/settings");
   return { ok: true };

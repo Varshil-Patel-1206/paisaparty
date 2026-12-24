@@ -7,6 +7,8 @@ export function formatPartyActivityLabel(
   switch (action) {
     case "party.created":
       return "created this Party";
+    case "party.renamed":
+      return `renamed this Party to "${String(metadata.name ?? "")}"`;
     case "invitation.sent":
       return `invited @${String(metadata.invited_username ?? "user")} as ${String(metadata.role ?? "member")}`;
     case "invitation.accepted":

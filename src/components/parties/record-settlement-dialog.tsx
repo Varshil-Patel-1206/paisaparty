@@ -86,6 +86,9 @@ export function RecordSettlementDialog({
   });
 
   const watchedDate = useWatch({ control, name: "settledAt" }) ?? todayStr();
+  const watchedReceiverId =
+    useWatch({ control, name: "receiverId" }) ?? fallbackReceiver;
+  const isReceiverRecording = watchedReceiverId === currentUserId;
 
   useEffect(() => {
     if (!open) return;
@@ -189,14 +192,24 @@ export function RecordSettlementDialog({
 
               <div className="flex items-start gap-2.5 rounded-2xl border border-[#85BB65]/30 bg-[#121D12] p-3.5 text-xs text-[#C6D0C0]">
                 <Info className="mt-0.5 size-4 shrink-0 text-[#85BB65]" aria-hidden="true" />
-                <span>
-                  Starts as{" "}
-                  <strong className="text-[#F3F5F0]">
-                    Pending confirmation
-                  </strong>
-                  . Balances update only after the receiver confirms they got
-                  the money.
-                </span>
+                {isReceiverRecording ? (
+                  <span>
+                    <strong className="text-[#85BB65]">
+                      Instant confirmation:
+                    </strong>{" "}
+                    Since you are receiving this money, balances update
+                    immediately without asking the payer.
+                  </span>
+                ) : (
+                  <span>
+                    Starts as{" "}
+                    <strong className="text-[#F3F5F0]">
+                      Pending confirmation
+                    </strong>
+                    . Balances update only after the receiver confirms they got
+                    the money.
+                  </span>
+                )}
               </div>
 
               {serverError && (
