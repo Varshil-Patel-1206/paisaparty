@@ -3,6 +3,7 @@ import { LogOut, ShieldCheck } from "lucide-react";
 import { UserSidebarCard } from "@/components/auth/user-sidebar-card";
 import { AppShell } from "@/components/layout/app-shell";
 import { SettingsSkeleton } from "@/components/layout/page-loading-shell";
+import { BudgetUpiCard } from "@/components/profile/budget-upi-card";
 import { ProfileForm } from "@/components/profile/profile-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,6 +62,10 @@ async function SettingsContent() {
           </Card>
 
           <div className="space-y-6 lg:col-span-5">
+            <BudgetUpiCard
+              initialUpiId={profile.upi_id}
+              initialBudgetPaise={profile.monthly_budget_paise}
+            />
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">

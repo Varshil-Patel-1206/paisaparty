@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
+  Image,
+  Linking,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -28,6 +31,11 @@ import {
 } from "../../src/components/ui";
 import { formatPartyActivityLabel } from "../../src/lib/activity-label";
 import { formatPaise } from "../../src/lib/currency";
+import {
+  buildReminderMessage,
+  buildUpiPaymentLink,
+  computePartyWrapped,
+} from "../../src/lib/growth";
 import {
   computePairwiseBalancesForUser,
   computePartyBalances,
@@ -74,7 +82,7 @@ export default function PartyWorkspaceScreen() {
   const partyId = String(id ?? "");
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, profile: myProfile } = useAuth();
 
   const [tab, setTab] = useState<TabKey>("ledger");
   const [party, setParty] = useState<Party | null>(null);
@@ -95,6 +103,9 @@ export default function PartyWorkspaceScreen() {
   const [respondingDelete, setRespondingDelete] = useState(false);
   const [partyNameDraft, setPartyNameDraft] = useState("");
   const [savingPartyName, setSavingPartyName] = useState(false);
+  const [upiByUserId, setUpiByUserId] = useState<Map<string, string>>(
+    () => new Map(),
+  );
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -254,6 +265,22 @@ export default function PartyWorkspaceScreen() {
       .eq("status", "pending")
       .maybeSingle();
 
+    // Safely load optional UPI IDs (gracefully returns empty if migration 0012 isn't applied yet)
+    const rosterIds = parsedMembers.map((m) => m.profile.id);
+    if (rosterIds.length > 0) {
+      const { data: upiRows, error: upiErr } = await supabase
+        .from("profiles")
+        .select("id, upi_id")
+        .in("id", rosterIds);
+      if (!upiErr && upiRows) {
+        const nextMap = new Map<string, string>();
+        for (const r of upiRows as Array<{ id: string; upi_id?: string | null }>) {
+          if (r.upi_id) nextMap.set(r.id, r.upi_id);
+        }
+        setUpiByUserId(nextMap);
+      }
+    }
+
     if (delReqRes.error || !delReqRes.data) {
       setDeleteReq(null);
       setDeleteApprovals([]);
@@ -367,6 +394,17 @@ export default function PartyWorkspaceScreen() {
         : [],
     [user, memberIds, expenses, shares, settlements, payers],
   );
+
+  const wrapped = useMemo(() => {
+    const profilesById: Record<
+      string,
+      { id: string; username: string; display_name: string }
+    > = {};
+    for (const m of members) {
+      profilesById[m.profile.id] = m.profile;
+    }
+    return computePartyWrapped({ expenses, payers, profilesById });
+  }, [members, expenses, payers]);
 
   const approvalsBySettlement = useMemo(() => {
     const map = new Map<string, SettlementApproval[]>();
@@ -1366,33 +1404,85 @@ export default function PartyWorkspaceScreen() {
                           ₹0.00
                         </Text>
                       ) : (
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 10,
-                          }}
-                        >
+                        <View style={{ alignItems: "flex-end", gap: 6 }}>
                           <MoneyText
                             paise={absPaise}
                             tone={owesMe ? "owed" : "owe"}
                             style={{ fontSize: 15 }}
                           />
-                          {canSettle && (
-                            <PrimaryButton
-                              title="Settle"
-                              variant="cream"
-                              onPress={() => {
-                                setSettlementDefaults({
-                                  payerId: iOwe ? user.id : otherUserId,
-                                  receiverId: iOwe ? otherUserId : user.id,
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            {iOwe &&
+                              (() => {
+                                const link = buildUpiPaymentLink({
+                                  upiId: upiByUserId.get(otherUserId),
+                                  payeeName: other?.display_name ?? "Member",
                                   amountPaise: absPaise,
+                                  note: `${party.name} settlement`,
                                 });
-                                setSettlementModalOpen(true);
-                              }}
-                              style={{ minHeight: 34, paddingHorizontal: 12 }}
-                            />
-                          )}
+                                if (!link) return null;
+                                return (
+                                  <PrimaryButton
+                                    title="UPI"
+                                    variant="outline"
+                                    onPress={() => void Linking.openURL(link)}
+                                    style={{
+                                      minHeight: 32,
+                                      paddingHorizontal: 10,
+                                      paddingVertical: 4,
+                                    }}
+                                  />
+                                );
+                              })()}
+                            {owesMe && (
+                              <PrimaryButton
+                                title="Remind"
+                                variant="outline"
+                                onPress={() =>
+                                  void Share.share({
+                                    message: buildReminderMessage({
+                                      friendName:
+                                        other?.display_name ?? "Friend",
+                                      friendUsername:
+                                        other?.username ?? "member",
+                                      amountPaise: absPaise,
+                                      partyName: party.name,
+                                      upiId: myProfile?.upi_id,
+                                    }),
+                                  })
+                                }
+                                style={{
+                                  minHeight: 32,
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 4,
+                                }}
+                              />
+                            )}
+                            {canSettle && (
+                              <PrimaryButton
+                                title="Settle"
+                                variant="cream"
+                                onPress={() => {
+                                  setSettlementDefaults({
+                                    payerId: iOwe ? user.id : otherUserId,
+                                    receiverId: iOwe ? otherUserId : user.id,
+                                    amountPaise: absPaise,
+                                  });
+                                  setSettlementModalOpen(true);
+                                }}
+                                style={{
+                                  minHeight: 32,
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 4,
+                                }}
+                              />
+                            )}
+                          </View>
                         </View>
                       )}
                     </View>
@@ -1400,6 +1490,43 @@ export default function PartyWorkspaceScreen() {
                 })
               )}
             </Card>
+
+            {/* Party Wrapped Insights */}
+            {wrapped.expenseCount > 0 && (
+              <Card style={{ gap: 10, borderColor: "rgba(134,239,172,0.28)" }}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>Party Wrapped</Text>
+                  <BadgePill
+                    label={`${wrapped.expenseCount} bills`}
+                    tone="settled"
+                  />
+                </View>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={styles.mathBox}>
+                    <Text style={styles.mutedSmall}>BIGGEST SPENDER</Text>
+                    <Text style={styles.itemTitle}>
+                      {wrapped.biggestSpender
+                        ? `@${wrapped.biggestSpender.username}`
+                        : "—"}
+                    </Text>
+                    {wrapped.biggestSpender && (
+                      <Text style={{ color: colors.accent, fontSize: 11.5 }}>
+                        {formatPaise(wrapped.biggestSpender.paidPaise)}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={[styles.mathBox, { flex: 1 }]}>
+                    <Text style={styles.mutedSmall}>AVG / BILL</Text>
+                    <Text style={styles.itemTitle}>
+                      {formatPaise(wrapped.averageBillPaise)}
+                    </Text>
+                    <Text style={styles.mutedSmall}>
+                      {formatPaise(wrapped.spendPerDayPaise)} / day
+                    </Text>
+                  </View>
+                </View>
+              </Card>
+            )}
 
             {/* Shared Expenses */}
             <Card style={{ gap: 10 }}>
@@ -2014,6 +2141,45 @@ export default function PartyWorkspaceScreen() {
                 );
               })}
             </Card>
+
+            {party.invite_token && (
+              <Card style={{ gap: 12, alignItems: "center" }}>
+                <View style={{ width: "100%", gap: 2 }}>
+                  <Text style={styles.sectionTitle}>Join via QR / Link</Text>
+                  <Text style={styles.mutedSmall}>
+                    Let friends scan this QR or share the invite link to join instantly.
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    backgroundColor: colors.cream,
+                    borderRadius: 16,
+                    padding: 8,
+                  }}
+                >
+                  <Image
+                    source={{
+                      uri: `https://paisaparty-gilt.vercel.app/api/qr?text=${encodeURIComponent(
+                        `https://paisaparty-gilt.vercel.app/join/${party.invite_token}`,
+                      )}`,
+                    }}
+                    style={{ width: 148, height: 148 }}
+                    resizeMode="contain"
+                  />
+                </View>
+                <PrimaryButton
+                  title="Share Invite Link"
+                  icon="share-social-outline"
+                  variant="cream"
+                  onPress={() =>
+                    void Share.share({
+                      message: `Join my "${party.name}" Party on PaisaParty to split bills:\nhttps://paisaparty-gilt.vercel.app/join/${party.invite_token}`,
+                    })
+                  }
+                  style={{ width: "100%" }}
+                />
+              </Card>
+            )}
 
             {isOwner && party.status === "active" && (
               <Card style={{ gap: 10 }}>

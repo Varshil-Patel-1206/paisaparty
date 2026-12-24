@@ -34,6 +34,8 @@ import {
 import type { DashboardScope } from "@/lib/analytics/insights";
 import { getUserDashboardInsights } from "@/lib/analytics/queries";
 import { requireOnboardedUser } from "@/lib/auth/session";
+import { computeBudgetProgress } from "@/lib/features/growth";
+import { formatPaise } from "@/lib/money/currency";
 import { getDashboardPersonalData } from "@/lib/personal/queries";
 import type { SummaryPeriod } from "@/lib/personal/summary";
 
@@ -84,6 +86,10 @@ async function DashboardContent({
 
   const { summary, recentTransactions, customCategories } = data;
   const { analytics, crossParty } = insights;
+  const budgetProgress = computeBudgetProgress(
+    analytics.totalSpentPaise,
+    profile.monthly_budget_paise,
+  );
   const netTone =
     summary.netCashFlowPaise > 0
       ? "income"
@@ -295,6 +301,60 @@ async function DashboardContent({
 
         {/* Combined Personal + Party Analytics Section */}
         <section className="space-y-4">
+          {budgetProgress && (
+            <Card
+              className={
+                budgetProgress.status === "over"
+                  ? "border-[#FB7185]/45 bg-[#241216]"
+                  : budgetProgress.status === "warning"
+                    ? "border-amber-400/40 bg-[#1B1910]"
+                    : "border-[#357D39]/40 bg-[#111A11]"
+              }
+            >
+              <CardContent className="space-y-2.5 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#F3F5F0]">
+                    Monthly Budget ({analytics.periodLabel})
+                  </span>
+                  <span
+                    className={
+                      budgetProgress.status === "over"
+                        ? "font-bold text-[#FB7185]"
+                        : budgetProgress.status === "warning"
+                          ? "font-bold text-amber-300"
+                          : "font-semibold text-[#85BB65]"
+                    }
+                  >
+                    {formatPaise(budgetProgress.spentPaise)} /{" "}
+                    {formatPaise(budgetProgress.budgetPaise)} (
+                    {budgetProgress.percent}%)
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#0A100A]">
+                  <div
+                    className={
+                      budgetProgress.status === "over"
+                        ? "h-full rounded-full bg-[#FB7185]"
+                        : budgetProgress.status === "warning"
+                          ? "h-full rounded-full bg-amber-400"
+                          : "h-full rounded-full bg-gradient-to-r from-[#357D39] to-[#85BB65]"
+                    }
+                    style={{
+                      width: `${Math.min(100, Math.max(3, budgetProgress.percent))}%`,
+                    }}
+                  />
+                </div>
+                <p className="text-[11px] text-[#B3BEB0]">
+                  {budgetProgress.status === "over"
+                    ? `Over budget by ${formatPaise(Math.abs(budgetProgress.remainingPaise))}.`
+                    : budgetProgress.status === "warning"
+                      ? `Careful — ${formatPaise(budgetProgress.remainingPaise)} remaining before hitting your limit.`
+                      : `${formatPaise(budgetProgress.remainingPaise)} remaining in your budget.`}
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
               <h2 className="font-display text-xl font-bold tracking-tight text-[#F3F5F0]">

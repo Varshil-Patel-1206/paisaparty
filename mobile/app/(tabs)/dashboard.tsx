@@ -21,6 +21,7 @@ import {
   SectionHeader,
 } from "../../src/components/ui";
 import { formatPaise } from "../../src/lib/currency";
+import { computeBudgetProgress } from "../../src/lib/growth";
 import {
   computeSpendingAnalytics,
   type CrossPartyNetSummary,
@@ -87,6 +88,7 @@ export default function DashboardScreen() {
   );
   const [recent, setRecent] = useState<PersonalTransaction[]>([]);
   const [categories, setCategories] = useState<PersonalCategory[]>([]);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<PersonalTransaction | undefined>(
@@ -124,6 +126,17 @@ export default function DashboardScreen() {
       loadMobilePersonalExpenses(user.id),
       loadMobilePartyInsights(user.id),
     ]);
+
+    // Safe unread notifications badge count
+    supabase
+      .from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .is("read_at", null)
+      .then(({ count, error }) => {
+        if (!error && typeof count === "number") setUnreadAlerts(count);
+        else setUnreadAlerts(0);
+      });
 
     if (pRes.data) {
       setSummary(computePersonalSummary(pRes.data as PersonalTransaction[]));
@@ -202,17 +215,52 @@ export default function DashboardScreen() {
               Hey, {firstName}
             </Text>
           </View>
-          <TouchableOpacity
-            onPress={() => router.push("/(tabs)/settings")}
-            activeOpacity={0.8}
-            style={styles.profilePill}
-          >
-            <AvatarCircle
-              label={profile?.display_name ?? profile?.username ?? "P"}
-              size={38}
-              tone="emerald"
-            />
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <TouchableOpacity
+              onPress={() => router.push("/notifications")}
+              activeOpacity={0.8}
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.surface,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={18}
+                color={colors.text}
+              />
+              {unreadAlerts > 0 && (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 6,
+                    right: 7,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: colors.primaryLight,
+                  }}
+                />
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push("/(tabs)/settings")}
+              activeOpacity={0.8}
+              style={styles.profilePill}
+            >
+              <AvatarCircle
+                label={profile?.display_name ?? profile?.username ?? "P"}
+                size={38}
+                tone="emerald"
+              />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Sleek Single-Row Horizontal Period Pills */}
@@ -353,6 +401,60 @@ export default function DashboardScreen() {
             </Text>
           </Card>
         )}
+
+        {/* Monthly Budget Alert Card */}
+        {(() => {
+          const bp = computeBudgetProgress(
+            analytics.totalSpentPaise,
+            profile?.monthly_budget_paise,
+          );
+          if (!bp) return null;
+          const barColor =
+            bp.status === "over"
+              ? colors.expense
+              : bp.status === "warning"
+                ? "#F59E0B"
+                : colors.primaryBright;
+          return (
+            <Card
+              style={{
+                gap: 8,
+                borderColor:
+                  bp.status === "over"
+                    ? "rgba(251,113,133,0.45)"
+                    : bp.status === "warning"
+                      ? "rgba(245,158,11,0.45)"
+                      : colors.borderStrong,
+              }}
+            >
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+                  Monthly Budget ({bp.percent}%)
+                </Text>
+                <Text style={{ color: barColor, fontSize: 12, fontWeight: "800" }}>
+                  {formatPaise(bp.spentPaise)} / {formatPaise(bp.budgetPaise)}
+                </Text>
+              </View>
+              <View style={styles.barTrack}>
+                <View
+                  style={{
+                    height: "100%",
+                    borderRadius: radius.pill,
+                    width: `${Math.min(100, Math.max(3, bp.percent))}%`,
+                    backgroundColor: barColor,
+                  }}
+                />
+              </View>
+              <Text style={{ color: colors.textMuted, fontSize: 11.5 }}>
+                {bp.status === "over"
+                  ? `Over budget by ${formatPaise(Math.abs(bp.remainingPaise))}.`
+                  : bp.status === "warning"
+                    ? `${formatPaise(bp.remainingPaise)} left before hitting your limit.`
+                    : `${formatPaise(bp.remainingPaise)} remaining this period.`}
+              </Text>
+            </Card>
+          );
+        })()}
 
         {/* Monthly Personal + Party Spending Analytics */}
         <View style={styles.sectionBlock}>

@@ -17,6 +17,7 @@ import {
   createPersonalTransactionAction,
   updatePersonalTransactionAction,
 } from "@/app/actions/transactions";
+import { ReceiptScanButton } from "@/components/ai/receipt-scan-button";
 import { SmartEntryBar } from "@/components/ai/smart-entry-bar";
 import { Button } from "@/components/ui/button";
 import { DateCalendarPicker } from "@/components/ui/date-calendar-picker";
@@ -283,7 +284,26 @@ export function TransactionFormDialog({
               noValidate
             >
               {mode === "create" && (
-                <SmartEntryBar
+                <div className="space-y-2.5">
+                  <div className="flex justify-end">
+                    <ReceiptScanButton
+                      expenseCategories={[
+                        ...SYSTEM_CATEGORIES.expense,
+                        ...localCategories
+                          .filter((c) => c.type === "expense")
+                          .map((c) => c.name),
+                      ]}
+                      onScanned={(data) => {
+                        setValue("type", "expense");
+                        setValue("amountRupees", data.amountRupees);
+                        setValue("occurredAt", data.occurredAt);
+                        setValue("category", data.category);
+                        setValue("counterparty", data.title);
+                        if (data.notes) setValue("note", data.notes);
+                      }}
+                    />
+                  </div>
+                  <SmartEntryBar
                   scope="personal"
                   expenseCategories={[
                     ...SYSTEM_CATEGORIES.expense,
@@ -314,6 +334,7 @@ export function TransactionFormDialog({
                     setValue("note", parsed.note, { shouldValidate: true });
                   }}
                 />
+                </div>
               )}
 
               {serverError && (

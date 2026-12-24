@@ -88,3 +88,106 @@ export async function saveProfileAction(
   revalidatePath("/settings");
   return { ok: true };
 }
+
+export async function savePreferencesAction(input: {
+  upiId: string;
+  monthlyBudgetRupees: string;
+}): Promise<ActionResult> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Please sign in again." };
+  }
+
+  const cleanUpi = input.upiId.trim();
+  if (cleanUpi && (!cleanUpi.includes("@") || cleanUpi.length > 80)) {
+    return {
+      ok: false,
+      error: "Enter a valid UPI ID (e.g. yourname@okaxis) or leave it blank.",
+    };
+  }
+
+  let budgetPaise: number | null = null;
+  const cleanBudget = input.monthlyBudgetRupees.trim();
+  if (cleanBudget) {
+    const parsedNum = Number(cleanBudget);
+    if (!Number.isFinite(parsedNum) || parsedNum <= 0) {
+      return {
+        ok: false,
+        error: "Monthly budget must be a positive rupee amount.",
+      };
+    }
+    budgetPaise = Math.round(parsedNum * 100);
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      upi_id: cleanUpi || null,
+      monthly_budget_paise: budgetPaise,
+    })
+    .eq("id", user.id);
+
+  if (error) {
+    return {
+      ok: false,
+      error:
+        error.code === "42703" || error.message.includes("column")
+          ? "Run supabase/migrations/0012_growth_features.sql in Supabase SQL Editor to save UPI ID and budget goals."
+          : error.message,
+    };
+  }
+
+  revalidatePath("/settings");
+  revalidatePath("/dashboard");
+  revalidatePath("/parties");
+  return { ok: true };
+}
+
+export async function markAllNotificationsReadAction(): Promise<ActionResult> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return { ok: false, error: "Unauthorized" };
+
+  const { error } = await supabase
+    .from("notifications")
+    .update({ read_at: new Date().toISOString() })
+    .eq("user_id", user.id)
+    .is("read_at", null);
+
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/notifications");
+  return { ok: true };
+}
+
+export async function joinPartyByTokenAction(
+  token: string,
+): Promise<{ ok: boolean; partyId?: string; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return { ok: false, error: "Please sign in first." };
+
+  const { data, error } = await supabase.rpc("join_party_by_token", {
+    p_token: token.trim(),
+  });
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? "Invalid or expired invite link.",
+    };
+  }
+
+  revalidatePath("/parties");
+  revalidatePath("/dashboard");
+  return { ok: true, partyId: String(data) };
+}

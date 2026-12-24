@@ -13,7 +13,9 @@ import { TransactionsFilters } from "@/components/personal/transactions-filters"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { getUserDashboardInsights } from "@/lib/analytics/queries";
 import { requireOnboardedUser } from "@/lib/auth/session";
+import { formatPaise } from "@/lib/money/currency";
 import { listPersonalTransactions } from "@/lib/personal/queries";
 
 export const metadata = {
@@ -28,6 +30,7 @@ interface SearchParamsShape {
   q?: string;
   archived?: string;
   page?: string;
+  view?: string;
 }
 
 function buildPageHref(params: SearchParamsShape, targetPage: number): string {
@@ -57,16 +60,27 @@ async function TransactionsContent({
     params.type === "income" || params.type === "expense" ? params.type : "all";
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
   const includeArchived = params.archived === "1";
+  const showAllInclParties = params.view !== "personal";
 
-  const result = await listPersonalTransactions(user.id, {
-    type: parsedType,
-    category: params.category ?? "all",
-    from: params.from,
-    to: params.to,
-    q: params.q,
-    includeArchived,
-    page,
-  });
+  const [result, partyInsights] = await Promise.all([
+    listPersonalTransactions(user.id, {
+      type: parsedType,
+      category: params.category ?? "all",
+      from: params.from,
+      to: params.to,
+      q: params.q,
+      includeArchived,
+      page,
+    }),
+    getUserDashboardInsights(user.id, "all_time", "parties"),
+  ]);
+
+  const myPartyShares = showAllInclParties
+    ? partyInsights.analytics.topCategories
+    : [];
+  const partyTotalSpentPaise = showAllInclParties
+    ? partyInsights.analytics.partySpentPaise
+    : 0;
 
   const {
     transactions,
@@ -154,6 +168,77 @@ async function TransactionsContent({
             </CardContent>
           </Card>
         </div>
+
+        {/* View Switcher: Personal Only vs All (incl. Party Shares) */}
+        <div className="inline-flex w-fit items-center gap-1 rounded-full border border-[#243624] bg-[#0D150D] p-1">
+          <Link
+            href="/transactions"
+            className={
+              showAllInclParties
+                ? "rounded-full bg-[#EEF2E6] px-4 py-1.5 text-xs font-semibold text-[#111B11]"
+                : "rounded-full px-4 py-1.5 text-xs font-medium text-[#93A190] hover:text-[#F3F5F0]"
+            }
+          >
+            All (incl. My Party Shares)
+          </Link>
+          <Link
+            href="/transactions?view=personal"
+            className={
+              !showAllInclParties
+                ? "rounded-full bg-[#EEF2E6] px-4 py-1.5 text-xs font-semibold text-[#111B11]"
+                : "rounded-full px-4 py-1.5 text-xs font-medium text-[#93A190] hover:text-[#F3F5F0]"
+            }
+          >
+            Personal Only
+          </Link>
+        </div>
+
+        {/* My Shared Party Expenses (Combined View) */}
+        {showAllInclParties && myPartyShares.length > 0 && (
+          <Card className="border-[#357D39]/35 bg-[#0F170F]">
+            <CardContent className="space-y-3 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-[#F3F5F0]">
+                    My Shared Party Expenses
+                  </p>
+                  <p className="text-xs text-[#93A190]">
+                    Your exact share across active Parties (click any group to open).
+                  </p>
+                </div>
+                <Badge variant="settled">
+                  Total {formatPaise(partyTotalSpentPaise)}
+                </Badge>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {myPartyShares.map((item) => {
+                  const partyId = item.key.replace(/^party:/, "");
+                  return (
+                    <Link
+                      key={item.key}
+                      href={`/parties/${partyId}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#243424] bg-[#0B120B] px-3.5 py-2.5 transition-colors hover:border-[#456245]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-[#F3F5F0]">
+                          {item.label}
+                        </p>
+                        <p className="text-[11px] text-[#93A190]">
+                          My share ({item.percentOfTotal}%)
+                        </p>
+                      </div>
+                      <MoneyAmount
+                        paise={item.totalPaise}
+                        tone="expense"
+                        className="shrink-0 text-sm font-bold"
+                      />
+                    </Link>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Filters */}
         <TransactionsFilters

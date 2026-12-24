@@ -18,6 +18,9 @@ export interface Profile {
   avatar_url: string | null;
   default_currency: "INR";
   timezone: string;
+  upi_id?: string | null;
+  monthly_budget_paise?: number | null;
+  expo_push_token?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -56,6 +59,7 @@ export interface Party {
   admin_can_manage_members: boolean;
   admin_can_edit_any_expense: boolean;
   members_can_add_expenses: boolean;
+  invite_token?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -167,5 +171,24 @@ export interface PartyDeleteApproval {
   user_id: string;
   decision: SettlementApprovalDecision;
   decided_at: string | null;
+  created_at: string;
+}
+
+export type NotificationType =
+  | "settlement_request"
+  | "settlement_confirmed"
+  | "party_invite"
+  | "expense_added"
+  | "delete_request"
+  | "general";
+
+export interface AppNotification {
+  id: string;
+  user_id: string;
+  party_id: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  read_at: string | null;
   created_at: string;
 }

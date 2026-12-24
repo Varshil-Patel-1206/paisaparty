@@ -7,9 +7,12 @@ import {
   CheckCircle2,
   Clock,
   Handshake,
+  MessageCircle,
   ReceiptIndianRupee,
   Scale,
+  Sparkles,
   Users,
+  Wallet,
 } from "lucide-react";
 import { UserSidebarCard } from "@/components/auth/user-sidebar-card";
 import { AppShell } from "@/components/layout/app-shell";
@@ -32,12 +35,18 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { requireOnboardedUser } from "@/lib/auth/session";
+import {
+  buildUpiPaymentLink,
+  buildWhatsAppReminderLink,
+  computePartyWrapped,
+} from "@/lib/features/growth";
 import { formatPaise } from "@/lib/money/currency";
 import { getPendingPartyDeleteRequest } from "@/lib/parties/delete-queries";
 import { computePairwiseBalancesForUser } from "@/lib/parties/ledger-math";
 import { getPartyLedgerSummary } from "@/lib/parties/ledger-queries";
 import { canPerformPartyAction, ROLE_LABELS } from "@/lib/parties/permissions";
 import { getPartyWorkspace } from "@/lib/parties/queries";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata = {
   title: "Party Workspace",
@@ -64,6 +73,31 @@ async function PartyAllInOneContent({
   const memberById = new Map(members.map((m) => [m.profile.id, m.profile]));
 
   const ledger = await getPartyLedgerSummary(party.id, memberIds);
+
+  // Safely load optional UPI IDs (gracefully returns empty if migration 0012 isn't applied yet)
+  const upiByUserId = new Map<string, string>();
+  if (memberIds.length > 0) {
+    const supabase = await createClient();
+    const { data: upiRows, error: upiErr } = await supabase
+      .from("profiles")
+      .select("id, upi_id")
+      .in("id", memberIds);
+    if (!upiErr && upiRows) {
+      for (const r of upiRows as Array<{ id: string; upi_id?: string | null }>) {
+        if (r.upi_id) upiByUserId.set(r.id, r.upi_id);
+      }
+    }
+  }
+
+  const profilesByIdMap = Object.fromEntries(
+    members.map((m) => [m.profile.id, m.profile]),
+  );
+  const wrapped = computePartyWrapped({
+    expenses: ledger.expenses,
+    payers: ledger.payers,
+    profilesById: profilesByIdMap,
+  });
+
   const myBalance = ledger.computation.memberBalances.find(
     (m) => m.userId === user.id,
   );
@@ -381,6 +415,59 @@ async function PartyAllInOneContent({
                               tone={owesMe ? "owed" : "owe"}
                               className="text-base font-bold"
                             />
+                            {iOwe &&
+                              buildUpiPaymentLink({
+                                upiId: upiByUserId.get(otherUserId),
+                                payeeName: other?.display_name ?? "Member",
+                                amountPaise: absAmount,
+                                note: `${party.name} settlement`,
+                              }) && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  asChild
+                                >
+                                  <a
+                                    href={
+                                      buildUpiPaymentLink({
+                                        upiId: upiByUserId.get(otherUserId),
+                                        payeeName:
+                                          other?.display_name ?? "Member",
+                                        amountPaise: absAmount,
+                                        note: `${party.name} settlement`,
+                                      })!
+                                    }
+                                  >
+                                    <Wallet
+                                      className="size-3.5 text-[#85BB65]"
+                                      aria-hidden="true"
+                                    />
+                                    Pay UPI
+                                  </a>
+                                </Button>
+                              )}
+                            {owesMe && (
+                              <Button variant="outline" size="sm" asChild>
+                                <a
+                                  href={buildWhatsAppReminderLink({
+                                    friendName: other?.display_name ?? "Friend",
+                                    friendUsername:
+                                      other?.username ?? "member",
+                                    amountPaise: absAmount,
+                                    partyName: party.name,
+                                    upiId: profile.upi_id,
+                                  })}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  <MessageCircle
+                                    className="size-3.5 text-[#85BB65]"
+                                    aria-hidden="true"
+                                  />
+                                  Remind
+                                </a>
+                              </Button>
+                            )}
                             {canSettle && ledger.settlementsSchemaReady && (
                               <RecordSettlementDialog
                                 partyId={party.id}
@@ -628,6 +715,76 @@ async function PartyAllInOneContent({
             </CardContent>
           </Card>
         </div>
+
+        {/* Fun Group Insights ("Party Wrapped") */}
+        {wrapped.expenseCount > 0 && (
+          <Card className="border-[#357D39]/35 bg-gradient-to-br from-[#0F1B10] via-[#0B120C] to-[#111D11]">
+            <CardHeader className="pb-3">
+              <div className="flex items-center gap-2 text-[#85BB65]">
+                <Sparkles className="size-4" aria-hidden="true" />
+                <CardTitle className="text-base text-[#F3F5F0]">
+                  Party Wrapped
+                </CardTitle>
+              </div>
+              <CardDescription>
+                Highlights across {wrapped.expenseCount}{" "}
+                {wrapped.expenseCount === 1 ? "bill" : "bills"} and{" "}
+                {wrapped.activeDays} {wrapped.activeDays === 1 ? "day" : "days"}.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-[#243424] bg-[#0A110A] p-3.5">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#93A190]">
+                  Biggest Spender
+                </p>
+                <p className="mt-1 truncate text-sm font-bold text-[#F3F5F0]">
+                  {wrapped.biggestSpender
+                    ? `@${wrapped.biggestSpender.username}`
+                    : "—"}
+                </p>
+                {wrapped.biggestSpender && (
+                  <p className="text-xs text-[#85BB65]">
+                    {formatPaise(wrapped.biggestSpender.paidPaise)} paid
+                  </p>
+                )}
+              </div>
+              <div className="rounded-xl border border-[#243424] bg-[#0A110A] p-3.5">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#93A190]">
+                  Most Frequent Payer
+                </p>
+                <p className="mt-1 truncate text-sm font-bold text-[#F3F5F0]">
+                  {wrapped.mostFrequentPayer
+                    ? `@${wrapped.mostFrequentPayer.username}`
+                    : "—"}
+                </p>
+                {wrapped.mostFrequentPayer && (
+                  <p className="text-xs text-[#93A190]">
+                    {wrapped.mostFrequentPayer.billCount}{" "}
+                    {wrapped.mostFrequentPayer.billCount === 1 ? "bill" : "bills"}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-xl border border-[#243424] bg-[#0A110A] p-3.5">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#93A190]">
+                  Average Bill
+                </p>
+                <p className="mt-1 text-sm font-bold text-[#F3F5F0]">
+                  {formatPaise(wrapped.averageBillPaise)}
+                </p>
+                <p className="text-xs text-[#93A190]">Per shared expense</p>
+              </div>
+              <div className="rounded-xl border border-[#243424] bg-[#0A110A] p-3.5">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#93A190]">
+                  Spend / Active Day
+                </p>
+                <p className="mt-1 text-sm font-bold text-[#F3F5F0]">
+                  {formatPaise(wrapped.spendPerDayPaise)}
+                </p>
+                <p className="text-xs text-[#93A190]">Group daily pace</p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* People Preview (Recent Activity moved to dedicated Log tab) */}
         <Card>

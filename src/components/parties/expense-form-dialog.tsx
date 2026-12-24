@@ -17,6 +17,7 @@ import {
   createPartyExpenseAction,
   updatePartyExpenseAction,
 } from "@/app/actions/expenses";
+import { ReceiptScanButton } from "@/components/ai/receipt-scan-button";
 import { SmartEntryBar } from "@/components/ai/smart-entry-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -315,7 +316,24 @@ export function ExpenseFormDialog({
               noValidate
             >
               {mode === "create" && (
-                <SmartEntryBar
+                <div className="space-y-2.5">
+                  <div className="flex justify-end">
+                    <ReceiptScanButton
+                      onScanned={(data) => {
+                        setValue("title", data.title, { shouldValidate: true });
+                        setValue("amountRupees", data.amountRupees, {
+                          shouldValidate: true,
+                        });
+                        setValue("occurredAt", data.occurredAt, {
+                          shouldValidate: true,
+                        });
+                        if (data.notes) {
+                          setValue("notes", data.notes, { shouldValidate: true });
+                        }
+                      }}
+                    />
+                  </div>
+                  <SmartEntryBar
                   scope="party"
                   partyId={partyId}
                   onParsed={(parsed) => {
@@ -351,6 +369,7 @@ export function ExpenseFormDialog({
                     setValue("notes", parsed.notes, { shouldValidate: true });
                   }}
                 />
+                </div>
               )}
 
               {serverError && (

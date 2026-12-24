@@ -10,15 +10,22 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect, useRouter } from "expo-router";
 import { format, parseISO } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { TransactionModal } from "../../src/components/transaction-modal";
 import {
+  BadgePill,
   Card,
   MoneyText,
   PrimaryButton,
 } from "../../src/components/ui";
 import { formatPaise } from "../../src/lib/currency";
+import {
+  computeSpendingAnalytics,
+  type PartyUserShareExpense,
+} from "../../src/lib/insights";
+import { loadMobilePartyInsights } from "../../src/lib/insights-queries";
 import { supabase } from "../../src/lib/supabase";
 import { computePersonalSummary } from "../../src/lib/summary";
 import { useAuth } from "../../src/providers/auth-provider";
@@ -27,8 +34,11 @@ import type { PersonalCategory, PersonalTransaction } from "../../src/types/data
 
 export default function TransactionsScreen() {
   const { user, profile } = useAuth();
+  const router = useRouter();
   const [rows, setRows] = useState<PersonalTransaction[]>([]);
   const [categories, setCategories] = useState<PersonalCategory[]>([]);
+  const [partyShares, setPartyShares] = useState<PartyUserShareExpense[]>([]);
+  const [includeParties, setIncludeParties] = useState(true);
   const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense">("all");
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState("");
@@ -56,22 +66,37 @@ export default function TransactionsScreen() {
       q = q.eq("type", typeFilter);
     }
 
-    const [txRes, catRes] = await Promise.all([
+    const [txRes, catRes, partyInsights] = await Promise.all([
       q,
       supabase
         .from("personal_categories")
         .select("*")
         .eq("user_id", user.id)
         .order("name", { ascending: true }),
+      loadMobilePartyInsights(user.id),
     ]);
 
     setRows((txRes.data as PersonalTransaction[] | null) ?? []);
     setCategories((catRes.data as PersonalCategory[] | null) ?? []);
+    setPartyShares(partyInsights.myPartyShareExpenses);
   }, [user, typeFilter, showArchived]);
 
-  useEffect(() => {
-    void loadTransactions();
-  }, [loadTransactions]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadTransactions();
+    }, [loadTransactions]),
+  );
+
+  const partyShareSummary = useMemo(
+    () =>
+      computeSpendingAnalytics({
+        scope: "parties",
+        period: "all_time",
+        personalTransactions: [],
+        partyShareExpenses: partyShares,
+      }),
+    [partyShares],
+  );
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -166,6 +191,109 @@ export default function TransactionsScreen() {
             </TouchableOpacity>
           ) : null}
         </View>
+
+        {/* View Switcher: All (+ Party Shares) vs Personal Only */}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => setIncludeParties(true)}
+            style={{
+              flex: 1,
+              paddingVertical: 9,
+              borderRadius: radius.pill,
+              alignItems: "center",
+              backgroundColor: includeParties ? colors.cream : colors.surface,
+              borderWidth: 1,
+              borderColor: includeParties ? colors.cream : colors.border,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: "700",
+                color: includeParties ? colors.creamText : colors.textMuted,
+              }}
+            >
+              All (+ Party Shares)
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setIncludeParties(false)}
+            style={{
+              flex: 1,
+              paddingVertical: 9,
+              borderRadius: radius.pill,
+              alignItems: "center",
+              backgroundColor: !includeParties ? colors.cream : colors.surface,
+              borderWidth: 1,
+              borderColor: !includeParties ? colors.cream : colors.border,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: "700",
+                color: !includeParties ? colors.creamText : colors.textMuted,
+              }}
+            >
+              Personal Only
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {includeParties && partyShareSummary.topCategories.length > 0 && (
+          <Card style={{ gap: 10 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: colors.text, fontSize: 14, fontWeight: "800" }}>
+                My Shared Party Expenses
+              </Text>
+              <BadgePill
+                label={formatPaise(partyShareSummary.partySpentPaise)}
+                tone="settled"
+              />
+            </View>
+            {partyShareSummary.topCategories.map((item) => {
+              const partyId = item.key.replace(/^party:/, "");
+              return (
+                <TouchableOpacity
+                  key={item.key}
+                  activeOpacity={0.8}
+                  onPress={() => router.push(`/party/${partyId}`)}
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    borderTopWidth: 1,
+                    borderTopColor: colors.border,
+                    paddingTop: 8,
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{ color: colors.text, fontSize: 13.5, fontWeight: "700" }}
+                      numberOfLines={1}
+                    >
+                      {item.label}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 11.5 }}>
+                      My share ({item.percentOfTotal}%)
+                    </Text>
+                  </View>
+                  <MoneyText
+                    paise={item.totalPaise}
+                    tone="expense"
+                    style={{ fontSize: 13.5 }}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+          </Card>
+        )}
 
         {/* Single-Row Horizontal Filter Pills */}
         <ScrollView

@@ -30,6 +30,12 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const [username, setUsername] = useState(profile?.username ?? "");
   const [displayName, setDisplayName] = useState(profile?.display_name ?? "");
+  const [upiId, setUpiId] = useState(profile?.upi_id ?? "");
+  const [budgetRupees, setBudgetRupees] = useState(
+    profile?.monthly_budget_paise && profile.monthly_budget_paise > 0
+      ? String(Math.round(profile.monthly_budget_paise / 100))
+      : "",
+  );
   const [timezone, setTimezone] = useState(profile?.timezone ?? "Asia/Kolkata");
   const [tzSheetOpen, setTzSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -42,6 +48,12 @@ export default function SettingsScreen() {
     if (!profile) return;
     setUsername(profile.username ?? "");
     setDisplayName(profile.display_name ?? "");
+    setUpiId(profile.upi_id ?? "");
+    setBudgetRupees(
+      profile.monthly_budget_paise && profile.monthly_budget_paise > 0
+        ? String(Math.round(profile.monthly_budget_paise / 100))
+        : "",
+    );
     setTimezone(profile.timezone ?? "Asia/Kolkata");
   }, [profile]);
 
@@ -65,14 +77,62 @@ export default function SettingsScreen() {
 
     setSaving(true);
     try {
+      const cleanUpi = upiId.trim();
+      if (cleanUpi && !cleanUpi.includes("@")) {
+        setFeedback({
+          ok: false,
+          message: "Enter a valid UPI ID (e.g. yourname@okaxis) or leave blank.",
+        });
+        return;
+      }
+
+      let budgetPaise: number | null = null;
+      const cleanBudget = budgetRupees.trim();
+      if (cleanBudget) {
+        const num = Number(cleanBudget);
+        if (!Number.isFinite(num) || num <= 0) {
+          setFeedback({
+            ok: false,
+            message: "Monthly budget must be a positive amount.",
+          });
+          return;
+        }
+        budgetPaise = Math.round(num * 100);
+      }
+
       const { error } = await supabase
         .from("profiles")
         .update({
           username: parsed.data.username,
           display_name: parsed.data.displayName,
           timezone: parsed.data.timezone,
+          upi_id: cleanUpi || null,
+          monthly_budget_paise: budgetPaise,
         })
         .eq("id", user.id);
+
+      if (error && (error.code === "42703" || error.message.includes("column"))) {
+        // Fallback so basic profile save still works before migration 0012
+        const { error: baseErr } = await supabase
+          .from("profiles")
+          .update({
+            username: parsed.data.username,
+            display_name: parsed.data.displayName,
+            timezone: parsed.data.timezone,
+          })
+          .eq("id", user.id);
+        if (baseErr) {
+          setFeedback({ ok: false, message: baseErr.message });
+          return;
+        }
+        await refreshProfile();
+        setFeedback({
+          ok: true,
+          message:
+            "Profile saved. Run migration 0012 in Supabase SQL Editor to enable UPI ID & budget goals.",
+        });
+        return;
+      }
 
       if (error) {
         setFeedback({
@@ -158,6 +218,23 @@ export default function SettingsScreen() {
             label="Display Name"
             value={displayName}
             onChangeText={setDisplayName}
+          />
+
+          <FieldInput
+            label="Your UPI ID (optional, for GPay/PhonePe)"
+            placeholder="yourname@okaxis"
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={upiId}
+            onChangeText={setUpiId}
+          />
+
+          <FieldInput
+            label="Monthly Spending Budget (₹)"
+            placeholder="e.g. 15000"
+            keyboardType="numeric"
+            value={budgetRupees}
+            onChangeText={setBudgetRupees}
           />
 
           <View style={{ gap: 7 }}>

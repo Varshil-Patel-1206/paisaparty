@@ -13,6 +13,7 @@ import { format } from "date-fns";
 import { Ionicons } from "@expo/vector-icons";
 import { fallbackParsePartyExpense } from "../lib/ai-fallback";
 import { formatPaise, parseRupeesToPaise } from "../lib/currency";
+import { ReceiptScanButton } from "./receipt-scan-button";
 import {
   computeEqualShares,
   validateFixedShares,
@@ -384,6 +385,17 @@ export function PartyExpenseModal({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.body}
           >
+            {mode === "create" && (
+              <ReceiptScanButton
+                onScanned={(data) => {
+                  setTitle(data.title);
+                  setAmountRupees(data.amountRupees);
+                  setOccurredAt(data.occurredAt);
+                  if (data.notes) setNotes(data.notes);
+                }}
+              />
+            )}
+
             {mode === "create" && quickOpen && (
               <View style={styles.smartBox}>
                 <Text style={styles.smartLabel}>Type or speak a note to auto-fill</Text>

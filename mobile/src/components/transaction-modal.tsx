@@ -17,6 +17,7 @@ import { SYSTEM_CATEGORIES, transactionFormSchema } from "../lib/validators";
 import { colors, radius } from "../theme";
 import type { PersonalCategory, PersonalTransaction, TransactionType } from "../types/database";
 import { DatePickerField } from "./date-picker-field";
+import { ReceiptScanButton } from "./receipt-scan-button";
 import { FieldInput, PrimaryButton } from "./ui";
 import { VoiceMicButton } from "./voice-mic-button";
 
@@ -216,6 +217,20 @@ export function TransactionModal({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.body}
           >
+            {mode === "create" && (
+              <ReceiptScanButton
+                expenseCategories={categoryChoices}
+                onScanned={(data) => {
+                  setType("expense");
+                  setAmountRupees(data.amountRupees);
+                  setOccurredAt(data.occurredAt);
+                  setCategory(data.category);
+                  setCounterparty(data.title);
+                  if (data.notes) setNote(data.notes);
+                }}
+              />
+            )}
+
             {mode === "create" && quickOpen && (
               <View style={styles.smartBox}>
                 <Text style={styles.smartLabel}>

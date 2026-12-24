@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { PartyDetailSkeleton } from "@/components/layout/page-loading-shell";
 import { DeleteRequestButtons } from "@/components/parties/delete-request-buttons";
 import { MembersManagement } from "@/components/parties/members-management";
+import { PartyQrInviteCard } from "@/components/parties/party-qr-invite-card";
 import { PartySubnav } from "@/components/parties/party-subnav";
 import {
   Card,
@@ -100,6 +101,11 @@ async function PartyMembersContent({
             </CardContent>
           </Card>
         )}
+
+        <PartyQrInviteCard
+          partyName={workspace.party.name}
+          inviteToken={workspace.party.invite_token}
+        />
 
         <MembersManagement
           party={workspace.party}

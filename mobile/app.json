@@ -53,6 +53,13 @@
             "com.google.android.tts"
           ]
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow PaisaParty to pick receipt photos for bill scanning.",
+          "cameraPermission": "Allow PaisaParty to use your camera to scan bills and receipts."
+        }
       ]
     ],
     "extra": {
